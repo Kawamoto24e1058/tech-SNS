@@ -119,10 +119,29 @@ Discord Webhook（`DISCORD_WEBHOOK_URL`）。未設定ならログに出す。�
 | 問題（投稿の失敗・連携切れ） | 発生時にメンション（投稿処理の実装時に使用） |
 | テスト通知 | 管理画面の設定タブから |
 
+## 投稿（実装済み・Meta 実機は未検証）
+
+- 連携: 管理画面「投稿」タブ → Instagram の許可画面（Instagram Login、scope: instagram_business_basic, instagram_business_content_publish）→ `/api/instagram/callback` で短期 → 長期トークン（約 60 日）に交換。トークンは AUTH_SECRET から HKDF で導いた鍵で AES-GCM 暗号化して保存
+- 画像の受け渡し: R2 は公開しない。Worker が `/api/media/<id>.jpg?exp=&sig=`（1 時間有効・HMAC 署名・承認済みのみ）で返し、この URL を image_url に渡す
+- 処理: `queued` → コンテナ作成（media_type=STORIES）→ `container_created` → status_code が FINISHED になるまで最大 4 回確認 → media_publish → `published`
+- 起動: 15 分ごとの Cron と、「すぐ投稿」が決まった直後。二重実行は D1 のロック（5 分）で防ぐ。1 回 3 件まで
+- 失敗時: 画像の不備・一時障害は 5 分・10 分後にやり直し、3 回で `failed` と通知。連携切れ・投稿数の上限は残りも止めて通知（同じ内容は 1 日 1 回）。予定から閾値（既定 120 分）以上遅れたら `needs_review`
+- 自動ピック: 設定の時刻（日本時間）・曜日の 15 分枠で 1 回、承認済み・未投稿・鮮度内の写真からランダムに 1 枚
+- トークン更新: 残り 30 日を切ったら 1 日 1 回まで更新。失敗・期限切れは通知
+- 管理画面「投稿」タブ: 連携の状態（期限）、連携・再連携・解除、投稿の状況、失敗・確認待ちの「今すぐ出す」「取りやめ」
+
+### 実機検証で確かめること（追加）
+
+- Instagram Login の許可 URL・トークン交換・長期化・更新のエンドポイントと応答の形
+- `/me?fields=user_id,username` の user_id で投稿できるか
+- Worker の署名付き URL（クエリ付き）から Meta が画像を取得できるか
+- 1080×1920 の JPEG がストーリーズでどう表示されるか、コンテナの準備にかかる時間
+- API バージョンを指定しない呼び出しで問題ないか（必要なら IG_API_VERSION を設定）
+
 ## 未着手（次の作業）
 
-1. Meta 開発者アカウントでの実機検証（ストーリーズ投稿、署名付き URL の取得可否）
-2. 投稿処理（Cron・Meta API）と Instagram 連携画面
+1. Meta 開発者アカウントでの実機検証（上記）
+2. デザインの調整
 3. 写真の保存期間による整理・バックアップ（GitHub Actions）（9:16 加工・EXIF 除去・IndexedDB 一時保存・再送）
 4. 承認画面・設定画面
 5. Cron の投稿処理・トークン自動更新・死活通知

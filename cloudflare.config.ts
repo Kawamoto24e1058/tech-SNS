@@ -21,6 +21,14 @@ export default defineConfig({
       BOOTSTRAP_ADMIN_EMAIL: bindings.secret(), // 最初の管理者のメールアドレス
       DISCORD_WEBHOOK_URL: bindings.secret(), // 未設定なら通知をログに出す（開発用）
       DISCORD_ADMIN_MENTION: bindings.secret(), // 例: "<@ユーザーID>" または "<@&ロールID>"
+      IG_APP_ID: bindings.secret(), // Meta のアプリの Instagram アプリ ID
+      IG_APP_SECRET: bindings.secret(), // 同 Instagram アプリシークレット
+      // Instagram API の接続先（本番では設定しない。テストで偽のサーバーを指すときだけ .dev.vars で設定）
+      // text() で書いた値は .dev.vars で上書きできないため、secret() にしている
+      IG_GRAPH_BASE: bindings.secret(),
+      IG_OAUTH_BASE: bindings.secret(),
+      IG_TOKEN_BASE: bindings.secret(),
+      IG_API_VERSION: bindings.secret(), // 例: "v23.0"。未設定なら Meta 側の既定
       // D1 / R2 は初回デプロイ時に自動作成される（id 未指定）
       DB: bindings.d1({ name: "tech-sns" }),
       PHOTOS: bindings.r2({ name: "tech-sns-photos" }),

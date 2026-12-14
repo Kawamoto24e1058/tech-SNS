@@ -20,6 +20,28 @@ curl -X POST "http://localhost:5173/cdn-cgi/local/explorer/api/local/scheduled?w
 # 時刻を指定するときは "scheduled_time": <エポックミリ秒> を足す
 ```
 
+## Instagram・Discord を偽のサーバーで試す
+
+本物の Meta / Discord につながずに、連携・投稿・通知の流れを確かめられる。
+
+```bash
+node scripts/dev/mock-meta.mjs &                       # 127.0.0.1:8789
+node scripts/dev/mock-discord.mjs /tmp/discord.jsonl & # 127.0.0.1:8788
+```
+
+`.dev.vars` に次を設定して `npm run dev` を再起動する（本番では IG_*_BASE は設定しない）。
+
+```
+IG_APP_ID=123
+IG_APP_SECRET=sec
+IG_GRAPH_BASE=http://127.0.0.1:8789
+IG_OAUTH_BASE=http://127.0.0.1:8789
+IG_TOKEN_BASE=http://127.0.0.1:8789
+DISCORD_WEBHOOK_URL=http://127.0.0.1:8788/hook
+```
+
+偽の Meta の動作は `curl "127.0.0.1:8789/__mode?m=ok|fail|auth|ratelimit"` で切り替え、呼ばれた内容は `/__log` で見られる。
+
 ## DB
 
 ```bash

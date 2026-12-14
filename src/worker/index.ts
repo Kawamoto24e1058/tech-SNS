@@ -11,6 +11,8 @@ import { adminRoutes } from "./routes/admin";
 import { photoRoutes } from "./routes/photos";
 import { reviewRoutes } from "./routes/review";
 import { runScheduled } from "./jobs/scheduled";
+import { mediaRoutes } from "./routes/media";
+import { instagramRoutes } from "./routes/instagram";
 
 const app = new Hono<AppEnv>().basePath("/api");
 
@@ -40,6 +42,8 @@ app.route("/devices", deviceRoutes);
 app.route("/admin", adminRoutes);
 app.route("/photos", photoRoutes);
 app.route("/review", reviewRoutes);
+app.route("/media", mediaRoutes);
+app.route("/instagram", instagramRoutes);
 
 app.notFound((c) => c.json({ error: { code: "not_found", message: "見つかりません" } }, 404));
 app.onError((e, c) => {

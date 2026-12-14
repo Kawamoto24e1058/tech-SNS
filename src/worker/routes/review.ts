@@ -7,6 +7,7 @@ import { err, readJson } from "../lib/http";
 import { audit } from "../lib/audit";
 import { enqueueInstantPost } from "../lib/posts";
 import { thumbKey } from "./photos";
+import { processPostQueue } from "../jobs/posting";
 
 const PAGE_SIZE = 60;
 const MAX_BATCH = 100;
@@ -98,7 +99,11 @@ reviewRoutes.post("/decide", async (c) => {
     .all();
 
   if (decision === "approved") {
-    for (const p of updated) if (p.instantRequested) await enqueueInstantPost(db, p.id);
+    const instant = updated.filter((p) => p.instantRequested);
+    for (const p of instant) await enqueueInstantPost(db, p.id);
+    if (instant.length > 0) {
+      c.executionCtx.waitUntil(processPostQueue(c.env, db).catch((e) => console.error("[post]", e)));
+    }
   }
   const updatedIds = updated.map((p) => p.id);
   if (updatedIds.length > 0) {

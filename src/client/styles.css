@@ -67,3 +67,7 @@ select { font-size: 17px; padding: 10px; border: 1px solid #8888; border-radius:
 .day { min-height: 0; padding: 8px 0; width: 40px; background: #8882; color: inherit; font-size: 15px; }
 .day.is-on { background: #2563eb; color: #fff; }
 fieldset:disabled { opacity: 0.5; }
+.status { display: inline-block; font-size: 12px; font-weight: 600; border-radius: 6px; padding: 1px 8px; margin-right: 8px; background: #8883; }
+.status-published { background: #16a34a; color: #fff; }
+.status-failed { background: #dc2626; color: #fff; }
+.status-needs_review { background: #f59e0b; color: #000; }

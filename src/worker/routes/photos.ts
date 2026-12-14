@@ -9,6 +9,7 @@ import { InvalidJpegError, sanitizeJpeg } from "../lib/jpeg";
 import { getSettings } from "../lib/settings";
 import { enqueueInstantPost } from "../lib/posts";
 import { notifyPendingIfNeeded } from "../jobs/notifications";
+import { processPostQueue } from "../jobs/posting";
 
 const MAX_BYTES = 8 * 1024 * 1024; // Instagram の上限
 const MAX_THUMB_BYTES = 200 * 1024;
@@ -126,7 +127,10 @@ photoRoutes.post("/", requireDevice, async (c) => {
   }
 
   // 承認なしの団体で「すぐ投稿」なら、そのまま投稿キューに入れる（投稿処理は Cron 側で実装予定）
-  if (status === "approved" && instant) await enqueueInstantPost(db, id);
+  if (status === "approved" && instant) {
+    await enqueueInstantPost(db, id);
+    c.executionCtx.waitUntil(processPostQueue(c.env, db).catch((e) => console.error("[post]", e)));
+  }
   // 承認待ちの通知は応答を待たせずに送る（10 分に 1 回まで）
   if (status === "pending") {
     c.executionCtx.waitUntil(notifyPendingIfNeeded(c.env, db).catch((e) => console.error("[notify]", e)));

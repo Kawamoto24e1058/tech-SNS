@@ -2,9 +2,11 @@ import { useCallback, useEffect, useState, type FormEvent, type ReactNode } from
 import QRCode from "qrcode";
 import { api, ApiError, type User } from "../lib/api";
 import { navigate } from "../lib/router";
+import { Posts } from "./AdminPosts";
 
-type Tab = "invites" | "devices" | "members" | "settings";
+type Tab = "posts" | "invites" | "devices" | "members" | "settings";
 const TABS: { id: Tab; label: string }[] = [
+  { id: "posts", label: "投稿" },
   { id: "invites", label: "招待" },
   { id: "devices", label: "撮影者" },
   { id: "members", label: "メンバー" },
@@ -35,7 +37,7 @@ function useLoader<T>(fn: () => Promise<T>) {
 }
 
 export function Admin({ user }: { user: User }) {
-  const [tab, setTab] = useState<Tab>(() => (new URLSearchParams(location.search).get("tab") as Tab) || "invites");
+  const [tab, setTab] = useState<Tab>(() => (new URLSearchParams(location.search).get("tab") as Tab) || "posts");
   const select = (t: Tab) => {
     setTab(t);
     history.replaceState(null, "", `/admin?tab=${t}`); // 再ログイン後に同じタブへ戻れるように
@@ -61,6 +63,7 @@ export function Admin({ user }: { user: User }) {
           </button>
         ))}
       </div>
+      {tab === "posts" && <Posts />}
       {tab === "invites" && <Invites />}
       {tab === "devices" && <Devices />}
       {tab === "members" && <Members me={user} />}
