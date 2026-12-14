@@ -7,11 +7,13 @@ import { Home } from "./pages/Home";
 import { Join } from "./pages/Join";
 import { Login } from "./pages/Login";
 import { Review } from "./pages/Review";
+import { Admin } from "./pages/Admin";
 
-type Boot = { user: User | null; device: Device | null };
+type Boot = { user: User | null; device: Device | null; deviceRevoked?: boolean };
 
 /** 起動時に、ログイン中の人と端末の鍵の状態を確かめる */
 async function boot(): Promise<Boot> {
+  let deviceRevoked = false;
   const [user, device] = await Promise.all([
     api<{ user: User | null }>("/auth/me").then((r) => r.user).catch(() => null),
     (async () => {
@@ -20,12 +22,15 @@ async function boot(): Promise<Boot> {
         return (await api<{ device: Device }>("/devices/me", { device: true })).device;
       } catch (e) {
         // 管理者に無効化された鍵は消す（通信エラーのときは消さない）
-        if (e instanceof ApiError && e.status === 401) await clearDeviceToken();
+        if (e instanceof ApiError && e.status === 401) {
+          await clearDeviceToken();
+          deviceRevoked = true;
+        }
         return null;
       }
     })(),
   ]);
-  return { user, device };
+  return { user, device, deviceRevoked };
 }
 
 export function App() {
@@ -37,6 +42,8 @@ export function App() {
       setState(s);
       // 参加済みの端末なら、前回送れなかった写真の再送を始める
       if (s.device) startUploader();
+      // 管理者に無効化された端末は、理由を伝えて参加画面へ
+      if (s.deviceRevoked && !s.user) navigate("/join?revoked=1", true);
     });
   }, []);
 
@@ -48,7 +55,7 @@ export function App() {
   async function deviceRevoked() {
     await clearDeviceToken();
     setDevice(null);
-    navigate("/join", true);
+    navigate("/join?revoked=1", true);
   }
 
   async function logout() {
@@ -65,6 +72,10 @@ export function App() {
     case "/review":
       if (!state.user) return <Redirect to={`/login?next=${encodeURIComponent(path)}`} />;
       return <Review user={state.user} onLogout={logout} />;
+    case "/admin":
+      if (!state.user) return <Redirect to={`/login?next=${encodeURIComponent(path + search)}`} />;
+      if (state.user.role !== "admin") return <Redirect to="/review" />;
+      return <Admin user={state.user} />;
     default:
       return <Home device={state.device} user={state.user} onDeviceRevoked={deviceRevoked} />;
   }

@@ -35,6 +35,12 @@ export async function api<T>(path: string, opts: Options = {}): Promise<T> {
 
   const data = (await res.json().catch(() => ({}))) as { error?: { code: string; message: string } };
   if (!res.ok) {
+    // 重要操作でログインから時間が経っていたら、再ログインして同じ画面に戻る
+    if (data.error?.code === "reauth_required") {
+      const next = encodeURIComponent(location.pathname + location.search);
+      history.pushState(null, "", `/login?reason=reauth&next=${next}`);
+      window.dispatchEvent(new PopStateEvent("popstate"));
+    }
     throw new ApiError(res.status, data.error?.code ?? "unknown", data.error?.message ?? "エラーが発生しました");
   }
   return data as T;

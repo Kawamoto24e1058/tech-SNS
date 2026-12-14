@@ -69,6 +69,7 @@
 | POST /api/admin/users/:id/revoke-sessions | 管理者 | その人のログインをすべて切る |
 | GET/POST /api/admin/invites, DELETE /api/admin/invites/:id | 管理者 | 招待コード（既定 7 日、最大 30 日、回数上限任意） |
 | GET /api/admin/devices, DELETE /api/admin/devices/:id | 管理者 | 撮影者の端末と無効化 |
+| GET /api/admin/settings, PUT /api/admin/settings | 管理者（変更はログインから 24 時間以内） | 承認の有無・自動投稿の時刻（日本時間）・曜日・鮮度・遅延の閾値 |
 | POST /api/photos | 端末の鍵 | 写真の受け取り（multipart: image・thumb・takenAt・instant。8 MB まで、1 端末 1 日 300 枚まで） |
 | GET /api/review/photos?status=&before= | 承認者 | 写真の一覧（撮影時刻の新しい順に 60 枚ずつ） |
 | GET /api/review/photos/:id/image(?size=thumb) | 承認者 | 画像の配信（R2 から。端末にのみキャッシュ） |
@@ -87,8 +88,11 @@
 | / | 入口。端末の鍵があれば撮影画面、ログイン済みなら /review へ |
 | /login | メール入力 → 6 桁コード入力（再送は 60 秒後から、`?next=` で戻り先指定） |
 | /join | iPhone の Safari ならホーム画面追加の案内とコードのコピー、ホーム画面から開けば参加フォーム |
+| /admin | 管理画面（管理者のみ）。招待 QR の発行・無効化、撮影者の端末の無効化、メンバーの追加・権限変更・強制ログアウト・削除、設定 |
 | /review | 承認画面。承認待ち・承認済み・却下のタブ、サムネイル一覧、まとめて承認・却下、拡大して 1 枚ずつ判断 |
 
+- 重要操作で `reauth_required` が返ると、再ログイン画面へ移り、ログイン後に元の画面（タブ）へ戻る
+- 管理者に無効化された端末は、理由を表示して参加画面へ移す
 - 端末の鍵は IndexedDB に保存（Service Worker からも読めるように）
 - ホーム画面用に manifest.webmanifest を用意。アイコンはデザイン確定時に追加する
 
@@ -107,7 +111,7 @@
 ## 未着手（次の作業）
 
 1. Meta 開発者アカウントでの実機検証（ストーリーズ投稿、署名付き URL の取得可否）
-2. 管理画面（承認者の追加、招待 QR、端末の管理、設定）
-3. 投稿処理（Cron・Meta API）（9:16 加工・EXIF 除去・IndexedDB 一時保存・再送）
+2. 投稿処理（Cron・Meta API）と Instagram 連携画面
+3. Discord 通知（承認待ち・失敗・毎朝の死活）（9:16 加工・EXIF 除去・IndexedDB 一時保存・再送）
 4. 承認画面・設定画面
 5. Cron の投稿処理・トークン自動更新・死活通知

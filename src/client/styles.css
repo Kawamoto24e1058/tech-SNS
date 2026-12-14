@@ -59,3 +59,11 @@ button.link { background: none; color: #2563eb; padding: 4px 0; min-height: 0; f
 }
 .action-bar button:not(.link) { flex: 1; }
 .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+select { font-size: 17px; padding: 10px; border: 1px solid #8888; border-radius: 10px; background: Canvas; color: inherit; }
+.list-row { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 12px 0; border-bottom: 1px solid #8883; }
+.danger { color: #dc2626 !important; }
+.toggle { flex-direction: row; align-items: flex-start; gap: 12px; }
+.toggle input { width: 24px; height: 24px; flex: none; margin-top: 2px; }
+.day { min-height: 0; padding: 8px 0; width: 40px; background: #8882; color: inherit; font-size: 15px; }
+.day.is-on { background: #2563eb; color: #fff; }
+fieldset:disabled { opacity: 0.5; }

@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { api, ApiError, type User } from "../lib/api";
+import { navigate } from "../lib/router";
 
 type Status = "pending" | "approved" | "rejected";
 type Photo = {
@@ -127,7 +128,12 @@ export function Review({ user, onLogout }: { user: User; onLogout: () => void })
     <main className="page stack">
       <div className="row spread">
         <h1 style={{ margin: 0 }}>承認</h1>
-        <button type="button" className="link" onClick={onLogout}>ログアウト</button>
+        <div className="row" style={{ gap: 16 }}>
+          {user.role === "admin" && (
+            <button type="button" className="link" onClick={() => navigate("/admin")}>管理</button>
+          )}
+          <button type="button" className="link" onClick={onLogout}>ログアウト</button>
+        </div>
       </div>
       <p className="muted small" style={{ margin: 0 }}>
         {user.name} さん（{user.role === "admin" ? "管理者" : "承認者"}）

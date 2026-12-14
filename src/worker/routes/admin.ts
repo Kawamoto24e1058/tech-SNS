@@ -7,6 +7,7 @@ import { randomInviteCode } from "../lib/crypto";
 import { err, isEmail, normalizeEmail, readJson } from "../lib/http";
 import { audit } from "../lib/audit";
 import { inviteHash } from "./devices";
+import { getSettings } from "../lib/settings";
 
 const DAY = 24 * 60 * 60 * 1000;
 const MAX_ACTIVE_USERS = 10; // 承認者は 5 人程度の想定。余裕を持たせた上限
@@ -198,4 +199,67 @@ adminRoutes.delete("/devices/:id", async (c) => {
     .where(and(eq(schema.devices.id, id), isNull(schema.devices.revokedAt)));
   await audit(db, c.var.user!.id, "device.revoke", id);
   return c.json({ ok: true });
+});
+
+// ---- 団体の設定 ----
+
+const TIME_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
+
+const publicSettings = (s: Awaited<ReturnType<typeof getSettings>>) => ({
+  approvalRequired: s.approvalRequired,
+  autopickEnabled: s.autopickEnabled,
+  autopickTimes: JSON.parse(s.autopickTimes) as string[],
+  autopickDays: JSON.parse(s.autopickDays) as number[],
+  freshnessDays: s.freshnessDays,
+  lateThresholdMinutes: s.lateThresholdMinutes,
+  updatedAt: s.updatedAt,
+});
+
+adminRoutes.get("/settings", async (c) => c.json({ settings: publicSettings(await getSettings(c.var.db)) }));
+
+/** 承認を外すなど、公式アカウントへの影響が大きいので重要操作として扱う */
+adminRoutes.put("/settings", requireRecentAuth, async (c) => {
+  const db = c.var.db;
+  const b = await readJson(c);
+  const patch: Partial<typeof schema.settings.$inferInsert> = {};
+
+  if (b.approvalRequired !== undefined) {
+    if (typeof b.approvalRequired !== "boolean") return err(c, 400, "invalid", "承認の設定が正しくありません");
+    patch.approvalRequired = b.approvalRequired;
+  }
+  if (b.autopickEnabled !== undefined) {
+    if (typeof b.autopickEnabled !== "boolean") return err(c, 400, "invalid", "自動投稿の設定が正しくありません");
+    patch.autopickEnabled = b.autopickEnabled;
+  }
+  if (b.autopickTimes !== undefined) {
+    const times = Array.isArray(b.autopickTimes) ? b.autopickTimes : null;
+    if (!times || times.length > 6 || !times.every((t) => typeof t === "string" && TIME_RE.test(t))) {
+      return err(c, 400, "invalid_times", "投稿する時刻は「08:30」の形で 6 個まで指定してください");
+    }
+    patch.autopickTimes = JSON.stringify([...new Set(times as string[])].sort());
+  }
+  if (b.autopickDays !== undefined) {
+    const days = Array.isArray(b.autopickDays) ? b.autopickDays : null;
+    if (!days || days.length === 0 || !days.every((d) => Number.isInteger(d) && d >= 0 && d <= 6)) {
+      return err(c, 400, "invalid_days", "投稿する曜日を 1 つ以上選んでください");
+    }
+    patch.autopickDays = JSON.stringify([...new Set(days as number[])].sort());
+  }
+  if (b.freshnessDays !== undefined) {
+    if (!Number.isInteger(b.freshnessDays) || (b.freshnessDays as number) < 1 || (b.freshnessDays as number) > 365) {
+      return err(c, 400, "invalid_freshness", "日数は 1〜365 で指定してください");
+    }
+    patch.freshnessDays = b.freshnessDays as number;
+  }
+  if (b.lateThresholdMinutes !== undefined) {
+    const v = b.lateThresholdMinutes as number;
+    if (!Number.isInteger(v) || v < 15 || v > 1440) return err(c, 400, "invalid_late", "15〜1440 分で指定してください");
+    patch.lateThresholdMinutes = v;
+  }
+  if (Object.keys(patch).length === 0) return err(c, 400, "nothing_to_update", "変更内容がありません");
+
+  await getSettings(db); // 行がなければ作る
+  await db.update(schema.settings).set({ ...patch, updatedAt: Date.now() }).where(eq(schema.settings.id, 1));
+  await audit(db, c.var.user!.id, "settings.update", null, patch as Record<string, unknown>);
+  return c.json({ settings: publicSettings(await getSettings(db)) });
 });
