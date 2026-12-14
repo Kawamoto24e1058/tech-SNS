@@ -63,3 +63,5 @@ npx cf workers secrets update --worker tech-sns --type secret_text   # 秘密情
 - 本番では `IG_GRAPH_BASE` / `IG_OAUTH_BASE` / `IG_TOKEN_BASE` は空のままにする（空なら本物の Meta に繋ぐ）
 - `RESEND_API_KEY` が空の間は、ログインコードはメールで送られず Worker のログに出る
 - プレビュー URL は本番と同じ D1/R2 を使うため無効にしている
+- 最初の管理者 2 名は D1 に直接登録済み（BOOTSTRAP_ADMIN_EMAIL は空）。以降のメンバー追加は管理画面から
+- メール未設定の間のログインコードは、Cloudflare ダッシュボード → Workers → tech-sns → ログ（Observability）で `[mail:dev]` を検索して確認する
