@@ -1,6 +1,10 @@
+import { LogLevel, WorkerMailer } from "worker-mailer";
+
 /**
- * ワンタイムコードのメール送信（Resend）。
- * RESEND_API_KEY が未設定の開発環境では、送らずにログへ出す。
+ * ワンタイムコードのメール送信。優先順:
+ * 1. SMTP（SMTP_USER / SMTP_PASS。既定は Gmail のアプリパスワード）… 無料・誰にでも届く
+ * 2. Resend（RESEND_API_KEY）… 独自ドメインを取ったらこちらに切り替える想定
+ * 3. どちらも未設定なら送らずにログへ出す（開発用）
  */
 export async function sendOtpMail(env: Env, to: string, code: string): Promise<void> {
   const subject = `ログインコード: ${code}`;
@@ -10,6 +14,35 @@ export async function sendOtpMail(env: Env, to: string, code: string): Promise<v
     "",
     "心当たりがない場合は、このメールを無視してください。",
   ].join("\n");
+
+  if (env.SMTP_USER && env.SMTP_PASS) {
+    // SMTP_HOST は "host" か "host:port"。465 番は最初から TLS、それ以外は STARTTLS
+    const [host, portStr] = (env.SMTP_HOST || "smtp.gmail.com").split(":");
+    const port = Number(portStr || 465);
+    await WorkerMailer.send(
+      {
+        host,
+        port,
+        secure: port === 465,
+        credentials: { username: env.SMTP_USER, password: env.SMTP_PASS },
+        authType: ["plain", "login"],
+        logLevel: LogLevel.NONE, // 認証情報や宛先をログに出さない
+        socketTimeoutMs: 15_000,
+        responseTimeoutMs: 15_000,
+      },
+      {
+        // Gmail は送信元をログインしたアカウントに書き換えるので、アドレスは SMTP_USER に合わせる
+        from: { name: senderName(env.MAIL_FROM), email: env.SMTP_USER },
+        to: { email: to },
+        subject,
+        text,
+      },
+    ).catch(() => {
+      // 宛先やコードはログに残さない
+      throw new Error("mail send failed: smtp");
+    });
+    return;
+  }
 
   if (!env.RESEND_API_KEY) {
     console.log(`[mail:dev] to=${to} code=${code}`);
@@ -25,7 +58,13 @@ export async function sendOtpMail(env: Env, to: string, code: string): Promise<v
     body: JSON.stringify({ from: env.MAIL_FROM, to: [to], subject, text }),
   });
   if (!res.ok) {
-    // 宛先やコードはログに残さない
     throw new Error(`mail send failed: ${res.status}`);
   }
+}
+
+/** "テック部 <a@b>" → "テック部"。名前だけの指定もそのまま使う */
+function senderName(mailFrom: string | undefined): string {
+  const v = (mailFrom ?? "").trim();
+  const name = v.includes("<") ? v.slice(0, v.indexOf("<")).trim().replace(/^"|"$/g, "") : v;
+  return name || "写真投稿アプリ";
 }
