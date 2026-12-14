@@ -19,6 +19,8 @@ export default defineConfig({
       RESEND_API_KEY: bindings.secret(), // 未設定ならメールを送らずログに出す（開発用）
       MAIL_FROM: bindings.secret(), // 例: "テック部 <noreply@example.com>"
       BOOTSTRAP_ADMIN_EMAIL: bindings.secret(), // 最初の管理者のメールアドレス
+      DISCORD_WEBHOOK_URL: bindings.secret(), // 未設定なら通知をログに出す（開発用）
+      DISCORD_ADMIN_MENTION: bindings.secret(), // 例: "<@ユーザーID>" または "<@&ロールID>"
       // D1 / R2 は初回デプロイ時に自動作成される（id 未指定）
       DB: bindings.d1({ name: "tech-sns" }),
       PHOTOS: bindings.r2({ name: "tech-sns-photos" }),

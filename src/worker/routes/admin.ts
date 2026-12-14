@@ -8,6 +8,7 @@ import { err, isEmail, normalizeEmail, readJson } from "../lib/http";
 import { audit } from "../lib/audit";
 import { inviteHash } from "./devices";
 import { getSettings } from "../lib/settings";
+import { notifyDiscord } from "../lib/discord";
 
 const DAY = 24 * 60 * 60 * 1000;
 const MAX_ACTIVE_USERS = 10; // 承認者は 5 人程度の想定。余裕を持たせた上限
@@ -262,4 +263,10 @@ adminRoutes.put("/settings", requireRecentAuth, async (c) => {
   await db.update(schema.settings).set({ ...patch, updatedAt: Date.now() }).where(eq(schema.settings.id, 1));
   await audit(db, c.var.user!.id, "settings.update", null, patch as Record<string, unknown>);
   return c.json({ settings: publicSettings(await getSettings(db)) });
+});
+
+/** 通知先の確認用 */
+adminRoutes.post("/notify-test", async (c) => {
+  await notifyDiscord(c.env, `🔔 テスト通知です（${c.var.user!.name} さんが送信）`, { mention: true });
+  return c.json({ ok: true, configured: Boolean(c.env.DISCORD_WEBHOOK_URL) });
 });

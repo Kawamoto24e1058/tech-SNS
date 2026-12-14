@@ -460,7 +460,33 @@ function Settings() {
       {error && <p className="error" role="alert">{error}</p>}
       {saved && <p className="notice" role="status">保存しました</p>}
       <button type="submit" disabled={busy}>{busy ? "保存中…" : "保存"}</button>
+
+      <Section title="通知">
+        <p className="small muted" style={{ margin: 0 }}>
+          承認待ち・投稿の失敗・毎朝の動作確認を Discord に送ります。届くか確かめるときに使ってください。
+        </p>
+        <NotifyTest />
+      </Section>
     </form>
+  );
+}
+
+function NotifyTest() {
+  const [result, setResult] = useState("");
+  async function send() {
+    setResult("送信中…");
+    try {
+      const r = await api<{ configured: boolean }>("/admin/notify-test", { method: "POST" });
+      setResult(r.configured ? "送りました。Discord を確認してください" : "通知先が未設定です（開発環境ではログに出ます）");
+    } catch (e) {
+      setResult(messageOf(e));
+    }
+  }
+  return (
+    <>
+      <button type="button" className="secondary" onClick={send}>テスト通知を送る</button>
+      {result && <p className="small" role="status">{result}</p>}
+    </>
   );
 }
 

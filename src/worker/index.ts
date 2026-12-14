@@ -10,6 +10,7 @@ import { deviceRoutes } from "./routes/devices";
 import { adminRoutes } from "./routes/admin";
 import { photoRoutes } from "./routes/photos";
 import { reviewRoutes } from "./routes/review";
+import { runScheduled } from "./jobs/scheduled";
 
 const app = new Hono<AppEnv>().basePath("/api");
 
@@ -52,6 +53,8 @@ app.onError((e, c) => {
 
 export default {
   fetch: app.fetch,
-  // 15 分ごとに起動: 自動ピック・投稿キュー処理・トークン更新・死活通知（未実装）
-  async scheduled(_controller, _env, _ctx) {},
+  // 15 分ごとに起動（cloudflare.config.ts の triggers）
+  async scheduled(controller, env, ctx) {
+    ctx.waitUntil(runScheduled(env, controller.scheduledTime));
+  },
 } satisfies ExportedHandler<Env>;

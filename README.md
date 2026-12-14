@@ -12,6 +12,14 @@ npm run typecheck
 npm run build
 ```
 
+## 定期処理（Cron）をローカルで動かす
+
+```bash
+curl -X POST "http://localhost:5173/cdn-cgi/local/explorer/api/local/scheduled?worker=tech-sns" \
+  -H 'content-type: application/json' -d '{"cron":"*/15 * * * *"}'
+# 時刻を指定するときは "scheduled_time": <エポックミリ秒> を足す
+```
+
 ## DB
 
 ```bash

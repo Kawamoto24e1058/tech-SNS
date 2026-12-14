@@ -156,3 +156,10 @@ export const auditLogs = sqliteTable(
   },
   (t) => [index("audit_logs_created_idx").on(t.createdAt)],
 );
+
+/** 通知の送信記録などの小さな状態（キーと値） */
+export const appState = sqliteTable("app_state", {
+  key: text("key").primaryKey(),
+  value: text("value").notNull(),
+  updatedAt: integer("updated_at").notNull().default(now),
+});
