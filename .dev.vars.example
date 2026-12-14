@@ -1,0 +1,5 @@
+# cp .dev.vars.example .dev.vars して値を入れる（.dev.vars はコミットしない）
+AUTH_SECRET=replace-with-random-32-bytes-or-more
+RESEND_API_KEY=
+MAIL_FROM=
+BOOTSTRAP_ADMIN_EMAIL=you@example.com

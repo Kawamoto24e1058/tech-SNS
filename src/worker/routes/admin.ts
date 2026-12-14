@@ -1,0 +1,201 @@
+import { Hono } from "hono";
+import { and, desc, eq, isNull } from "drizzle-orm";
+import { schema } from "../db";
+import type { AppEnv } from "../env";
+import { requireRecentAuth, requireUser } from "../auth/session";
+import { randomInviteCode } from "../lib/crypto";
+import { err, isEmail, normalizeEmail, readJson } from "../lib/http";
+import { audit } from "../lib/audit";
+import { inviteHash } from "./devices";
+
+const DAY = 24 * 60 * 60 * 1000;
+const MAX_ACTIVE_USERS = 10; // 承認者は 5 人程度の想定。余裕を持たせた上限
+
+export const adminRoutes = new Hono<AppEnv>();
+adminRoutes.use("*", requireUser("admin"));
+
+// ---- 承認者・管理者（人の追加・権限変更・無効化は重要操作として再ログインを求める）----
+
+adminRoutes.get("/users", async (c) => {
+  const users = await c.var.db
+    .select({
+      id: schema.users.id,
+      email: schema.users.email,
+      name: schema.users.name,
+      role: schema.users.role,
+      createdAt: schema.users.createdAt,
+      disabledAt: schema.users.disabledAt,
+    })
+    .from(schema.users)
+    .orderBy(schema.users.createdAt)
+    .all();
+  return c.json({ users });
+});
+
+adminRoutes.post("/users", requireRecentAuth, async (c) => {
+  const db = c.var.db;
+  const body = await readJson(c);
+  const email = normalizeEmail(body.email);
+  const name = typeof body.name === "string" ? body.name.trim().slice(0, 40) : "";
+  const role = body.role === "admin" ? "admin" : "approver";
+  if (!isEmail(email)) return err(c, 400, "invalid_email", "メールアドレスを確認してください");
+  if (!name) return err(c, 400, "invalid_name", "名前を入力してください");
+
+  const active = await db.select({ id: schema.users.id }).from(schema.users).where(isNull(schema.users.disabledAt)).all();
+  if (active.length >= MAX_ACTIVE_USERS) return err(c, 409, "too_many_users", "登録できる人数の上限です");
+
+  const existing = await db.select().from(schema.users).where(eq(schema.users.email, email)).get();
+  if (existing && !existing.disabledAt) return err(c, 409, "already_exists", "すでに登録されています");
+
+  const id = existing?.id ?? crypto.randomUUID();
+  if (existing) {
+    await db.update(schema.users).set({ name, role, disabledAt: null }).where(eq(schema.users.id, id));
+  } else {
+    await db.insert(schema.users).values({ id, email, name, role });
+  }
+  await audit(db, c.var.user!.id, "user.add", id, { email, role });
+  return c.json({ user: { id, email, name, role } }, 201);
+});
+
+adminRoutes.patch("/users/:id", requireRecentAuth, async (c) => {
+  const db = c.var.db;
+  const id = c.req.param("id");
+  const body = await readJson(c);
+  const role = body.role === "admin" || body.role === "approver" ? body.role : undefined;
+  const name = typeof body.name === "string" ? body.name.trim().slice(0, 40) : undefined;
+  if (!role && !name) return err(c, 400, "nothing_to_update", "変更内容がありません");
+  if (id === c.var.user!.id && role === "approver") {
+    return err(c, 409, "self_demote", "自分の管理者権限は外せません。ほかの管理者に依頼してください");
+  }
+  const updated = await db
+    .update(schema.users)
+    .set({ ...(role && { role }), ...(name && { name }) })
+    .where(and(eq(schema.users.id, id), isNull(schema.users.disabledAt)))
+    .returning({ id: schema.users.id })
+    .get();
+  if (!updated) return err(c, 404, "not_found", "見つかりません");
+  await audit(db, c.var.user!.id, "user.update", id, { role, name });
+  return c.json({ ok: true });
+});
+
+/** 無効化（ログイン中のセッションもすべて切る） */
+adminRoutes.delete("/users/:id", requireRecentAuth, async (c) => {
+  const db = c.var.db;
+  const id = c.req.param("id");
+  if (id === c.var.user!.id) return err(c, 409, "self_disable", "自分自身は無効にできません");
+  const now = Date.now();
+  const [disabled] = await db.batch([
+    db
+      .update(schema.users)
+      .set({ disabledAt: now })
+      .where(and(eq(schema.users.id, id), isNull(schema.users.disabledAt)))
+      .returning({ id: schema.users.id }),
+    db
+      .update(schema.sessions)
+      .set({ revokedAt: now })
+      .where(and(eq(schema.sessions.userId, id), isNull(schema.sessions.revokedAt))),
+  ]);
+  if (disabled.length === 0) return err(c, 404, "not_found", "見つかりません");
+  await audit(db, c.var.user!.id, "user.disable", id);
+  return c.json({ ok: true });
+});
+
+/** 端末紛失などのとき、その人のログインをすべて切る */
+adminRoutes.post("/users/:id/revoke-sessions", async (c) => {
+  const db = c.var.db;
+  const id = c.req.param("id");
+  await db
+    .update(schema.sessions)
+    .set({ revokedAt: Date.now() })
+    .where(and(eq(schema.sessions.userId, id), isNull(schema.sessions.revokedAt)));
+  await audit(db, c.var.user!.id, "user.revoke_sessions", id);
+  return c.json({ ok: true });
+});
+
+// ---- 撮影者の招待コード ----
+
+adminRoutes.get("/invites", async (c) => {
+  const invites = await c.var.db
+    .select({
+      id: schema.invites.id,
+      expiresAt: schema.invites.expiresAt,
+      maxUses: schema.invites.maxUses,
+      useCount: schema.invites.useCount,
+      revokedAt: schema.invites.revokedAt,
+      createdAt: schema.invites.createdAt,
+    })
+    .from(schema.invites)
+    .orderBy(desc(schema.invites.createdAt))
+    .limit(50)
+    .all();
+  return c.json({ invites });
+});
+
+/** 招待コードを発行する。コードの元値はこの応答でしか返さない */
+adminRoutes.post("/invites", async (c) => {
+  const db = c.var.db;
+  const body = await readJson(c);
+  const days = typeof body.expiresInDays === "number" ? Math.min(Math.max(body.expiresInDays, 1), 30) : 7;
+  const maxUses =
+    typeof body.maxUses === "number" && body.maxUses > 0 ? Math.min(Math.floor(body.maxUses), 100) : null;
+
+  const code = randomInviteCode();
+  const id = crypto.randomUUID();
+  const expiresAt = Date.now() + days * DAY;
+  await db.insert(schema.invites).values({
+    id,
+    codeHash: await inviteHash(c.env, code),
+    createdBy: c.var.user!.id,
+    expiresAt,
+    maxUses,
+  });
+  await audit(db, c.var.user!.id, "invite.create", id, { days, maxUses });
+  return c.json(
+    {
+      invite: { id, expiresAt, maxUses },
+      code,
+      // QR にする URL。開いた先でホーム画面への追加と、コード入力を案内する
+      joinUrl: `${c.env.APP_ORIGIN}/join?code=${code}`,
+    },
+    201,
+  );
+});
+
+adminRoutes.delete("/invites/:id", async (c) => {
+  const db = c.var.db;
+  const id = c.req.param("id");
+  await db
+    .update(schema.invites)
+    .set({ revokedAt: Date.now() })
+    .where(and(eq(schema.invites.id, id), isNull(schema.invites.revokedAt)));
+  await audit(db, c.var.user!.id, "invite.revoke", id);
+  return c.json({ ok: true });
+});
+
+// ---- 撮影者の端末 ----
+
+adminRoutes.get("/devices", async (c) => {
+  const devices = await c.var.db
+    .select({
+      id: schema.devices.id,
+      name: schema.devices.name,
+      createdAt: schema.devices.createdAt,
+      lastSeenAt: schema.devices.lastSeenAt,
+      revokedAt: schema.devices.revokedAt,
+    })
+    .from(schema.devices)
+    .orderBy(desc(schema.devices.createdAt))
+    .all();
+  return c.json({ devices });
+});
+
+adminRoutes.delete("/devices/:id", async (c) => {
+  const db = c.var.db;
+  const id = c.req.param("id");
+  await db
+    .update(schema.devices)
+    .set({ revokedAt: Date.now() })
+    .where(and(eq(schema.devices.id, id), isNull(schema.devices.revokedAt)));
+  await audit(db, c.var.user!.id, "device.revoke", id);
+  return c.json({ ok: true });
+});

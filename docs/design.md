@@ -55,10 +55,31 @@
                                     予定から大きく遅延: needs_review（承認者に再確認）
 ```
 
+## 認証 API（実装済み）
+
+| メソッド・パス | 権限 | 内容 |
+|---|---|---|
+| POST /api/auth/otp/request | なし | コード発行。未登録でも同じ応答。1 分に 1 回・1 時間に 5 回まで |
+| POST /api/auth/otp/verify | なし | コード照合 → セッション Cookie 発行。5 回失敗でコード無効 |
+| POST /api/auth/logout | なし | セッション失効 |
+| GET /api/auth/me | ログイン | ログイン中の人 |
+| POST /api/devices/join | なし | 招待コード + 名前 → 端末の鍵（この応答でのみ返す） |
+| GET /api/devices/me | 端末の鍵 | 端末情報 |
+| GET/POST /api/admin/users, PATCH/DELETE /api/admin/users/:id | 管理者（追加・変更・無効化はログインから 24 時間以内） | 承認者・管理者の管理 |
+| POST /api/admin/users/:id/revoke-sessions | 管理者 | その人のログインをすべて切る |
+| GET/POST /api/admin/invites, DELETE /api/admin/invites/:id | 管理者 | 招待コード（既定 7 日、最大 30 日、回数上限任意） |
+| GET /api/admin/devices, DELETE /api/admin/devices/:id | 管理者 | 撮影者の端末と無効化 |
+
+安全対策:
+- ワンタイムコード・招待コードは HMAC（AUTH_SECRET）、セッション ID・端末の鍵は SHA-256 で保存
+- Cookie は HttpOnly・SameSite=Lax、HTTPS では `__Host-sid`
+- 書き込み系は同一オリジンのみ受け付け（hono/csrf + Origin / Sec-Fetch-Site の確認）
+- 最初の管理者は BOOTSTRAP_ADMIN_EMAIL（管理者が 0 人のときだけ有効）
+
 ## 未着手（次の作業）
 
 1. Meta 開発者アカウントでの実機検証（ストーリーズ投稿、署名付き URL の取得可否）
-2. 認証 API（ワンタイムコード発行・照合、セッション）
+2. ログイン画面・参加画面（フロント）
 3. 撮影画面（9:16 加工・EXIF 除去・IndexedDB 一時保存・再送）
 4. 承認画面・設定画面
 5. Cron の投稿処理・トークン自動更新・死活通知

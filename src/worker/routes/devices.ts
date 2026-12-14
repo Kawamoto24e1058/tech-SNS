@@ -1,0 +1,75 @@
+import { Hono, type MiddlewareHandler } from "hono";
+import { and, eq, gt, isNull, lt, or, sql } from "drizzle-orm";
+import { schema } from "../db";
+import type { AppEnv } from "../env";
+import { hmacHex, randomToken, sha256Hex } from "../lib/crypto";
+import { err, readJson } from "../lib/http";
+
+export const normalizeInviteCode = (v: unknown) =>
+  typeof v === "string" ? v.toUpperCase().replace(/[^A-Z0-9]/g, "") : "";
+
+export const inviteHash = (env: Env, code: string) => hmacHex(env.AUTH_SECRET, `invite:${code}`);
+
+/** 撮影者の端末を Authorization: Bearer <鍵> で識別する */
+export const requireDevice: MiddlewareHandler<AppEnv> = async (c, next) => {
+  const auth = c.req.header("authorization") ?? "";
+  const token = auth.startsWith("Bearer ") ? auth.slice(7).trim() : "";
+  if (!token) return err(c, 401, "device_unauthenticated", "招待コードから参加してください");
+
+  const db = c.var.db;
+  const device = await db
+    .select({ id: schema.devices.id, name: schema.devices.name, lastSeenAt: schema.devices.lastSeenAt })
+    .from(schema.devices)
+    .where(and(eq(schema.devices.tokenHash, await sha256Hex(token)), isNull(schema.devices.revokedAt)))
+    .get();
+  if (!device) return err(c, 401, "device_revoked", "この端末は無効です。管理者に招待コードをもらってください");
+
+  const now = Date.now();
+  if (!device.lastSeenAt || now - device.lastSeenAt > 60 * 60 * 1000) {
+    await db.update(schema.devices).set({ lastSeenAt: now }).where(eq(schema.devices.id, device.id));
+  }
+  c.set("device", { id: device.id, name: device.name });
+  await next();
+};
+
+export const deviceRoutes = new Hono<AppEnv>();
+
+/** 招待コードで参加し、端末の鍵を受け取る。鍵はこの応答でしか返さない */
+deviceRoutes.post("/join", async (c) => {
+  const db = c.var.db;
+  const body = await readJson(c);
+  const code = normalizeInviteCode(body.code);
+  const name = typeof body.name === "string" ? body.name.trim().slice(0, 40) : "";
+  if (!name) return err(c, 400, "invalid_name", "名前を入力してください");
+  if (code.length !== 10) return err(c, 400, "invalid_code", "招待コードを確認してください");
+
+  const now = Date.now();
+  // 有効な招待コードなら使用回数を 1 増やす（上限を超えないよう条件付き UPDATE）
+  const invite = await db
+    .update(schema.invites)
+    .set({ useCount: sql`${schema.invites.useCount} + 1` })
+    .where(
+      and(
+        eq(schema.invites.codeHash, await inviteHash(c.env, code)),
+        isNull(schema.invites.revokedAt),
+        gt(schema.invites.expiresAt, now),
+        or(isNull(schema.invites.maxUses), lt(schema.invites.useCount, schema.invites.maxUses)),
+      ),
+    )
+    .returning({ id: schema.invites.id })
+    .get();
+  if (!invite) return err(c, 400, "invalid_code", "招待コードが正しくないか、期限が切れています");
+
+  const token = randomToken();
+  const id = crypto.randomUUID();
+  await db.insert(schema.devices).values({
+    id,
+    name,
+    tokenHash: await sha256Hex(token),
+    inviteId: invite.id,
+    lastSeenAt: now,
+  });
+  return c.json({ device: { id, name }, token }, 201);
+});
+
+deviceRoutes.get("/me", requireDevice, (c) => c.json({ device: c.var.device }));

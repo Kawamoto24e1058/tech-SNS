@@ -14,6 +14,11 @@ export default defineConfig({
     triggers: [triggers.scheduled({ schedule: "*/15 * * * *" })],
     env: {
       APP_ORIGIN: bindings.text("http://localhost:5173"),
+      // 秘密情報は .dev.vars（ローカル）と Secrets（本番）で設定する
+      AUTH_SECRET: bindings.secret(), // ワンタイムコード・招待コードの HMAC 鍵（32 バイト以上の乱数）
+      RESEND_API_KEY: bindings.secret(), // 未設定ならメールを送らずログに出す（開発用）
+      MAIL_FROM: bindings.secret(), // 例: "テック部 <noreply@example.com>"
+      BOOTSTRAP_ADMIN_EMAIL: bindings.secret(), // 最初の管理者のメールアドレス
       // D1 / R2 は初回デプロイ時に自動作成される（id 未指定）
       DB: bindings.d1({ name: "tech-sns" }),
       PHOTOS: bindings.r2({ name: "tech-sns-photos" }),

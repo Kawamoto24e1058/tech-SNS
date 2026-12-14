@@ -1,8 +1,45 @@
 import { Hono } from "hono";
+import { csrf } from "hono/csrf";
+import { secureHeaders } from "hono/secure-headers";
+import { createDb } from "./db";
+import type { AppEnv } from "./env";
+import { loadSession } from "./auth/session";
+import { authRoutes } from "./routes/auth";
+import { deviceRoutes } from "./routes/devices";
+import { adminRoutes } from "./routes/admin";
 
-const app = new Hono<{ Bindings: Env }>();
+const app = new Hono<AppEnv>().basePath("/api");
 
-app.get("/api/health", (c) => c.json({ ok: true }));
+app.use("*", secureHeaders());
+// Cookie 認証の API を他サイトから叩かれないよう、Origin / Sec-Fetch-Site を確認する
+app.use("*", csrf());
+// csrf() はフォーム形式の送信だけを見る。JSON の送信も含め、書き込み系は同一オリジンに限る（多層防御）
+app.use("*", async (c, next) => {
+  if (!["GET", "HEAD", "OPTIONS"].includes(c.req.method)) {
+    const origin = c.req.header("origin");
+    const site = c.req.header("sec-fetch-site");
+    if ((origin && origin !== new URL(c.req.url).origin) || site === "cross-site") {
+      return c.json({ error: { code: "forbidden_origin", message: "不正なリクエストです" } }, 403);
+    }
+  }
+  await next();
+});
+app.use("*", async (c, next) => {
+  c.set("db", createDb(c.env.DB));
+  await next();
+});
+app.use("*", loadSession);
+
+app.get("/health", (c) => c.json({ ok: true }));
+app.route("/auth", authRoutes);
+app.route("/devices", deviceRoutes);
+app.route("/admin", adminRoutes);
+
+app.notFound((c) => c.json({ error: { code: "not_found", message: "見つかりません" } }, 404));
+app.onError((e, c) => {
+  console.error(e);
+  return c.json({ error: { code: "internal", message: "エラーが発生しました" } }, 500);
+});
 
 export default {
   fetch: app.fetch,

@@ -9,7 +9,7 @@
     "cf-typegen": "cf workers types",
     "typecheck": "npm run cf-typegen && tsc -p tsconfig.app.json && tsc -p tsconfig.worker.json",
     "db:generate": "drizzle-kit generate",
-    "db:migrate:local": "cf d1 migrations apply --local",
+    "db:migrate:local": "node scripts/migrate-local.mjs",
     "db:migrate:remote": "cf d1 migrations apply"
   },
   "repository": {

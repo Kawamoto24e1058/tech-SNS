@@ -6,6 +6,7 @@
 
 ```bash
 npm install
+cp .dev.vars.example .dev.vars   # AUTH_SECRET などを設定（RESEND_API_KEY が空ならコードはログに出る）
 npm run dev          # http://localhost:5173 （/api/health で API 確認）
 npm run typecheck
 npm run build
@@ -15,7 +16,7 @@ npm run build
 
 ```bash
 npm run db:generate                     # schema.ts から migrations/ を生成
-npm run db:migrate:local -- <DB の ID>  # ローカルに適用（cf CLI は DB の ID が必要）
+npm run db:migrate:local                # ローカルに適用（先に npm run dev を一度起動して DB を作る）
 npm run db:migrate:remote -- <DB の ID> # 本番に適用
 ```
 
