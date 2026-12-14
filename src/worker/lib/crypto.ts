@@ -53,3 +53,8 @@ export function safeEqual(a: string, b: string): boolean {
   if (ab.byteLength !== bb.byteLength) return false;
   return crypto.subtle.timingSafeEqual(ab, bb);
 }
+
+/** バイト列（画像など）のハッシュ */
+export async function sha256HexBytes(bytes: Uint8Array): Promise<string> {
+  return toHex(await crypto.subtle.digest("SHA-256", bytes));
+}

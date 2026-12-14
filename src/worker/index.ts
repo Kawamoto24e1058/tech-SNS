@@ -7,6 +7,7 @@ import { loadSession } from "./auth/session";
 import { authRoutes } from "./routes/auth";
 import { deviceRoutes } from "./routes/devices";
 import { adminRoutes } from "./routes/admin";
+import { photoRoutes } from "./routes/photos";
 
 const app = new Hono<AppEnv>().basePath("/api");
 
@@ -34,6 +35,7 @@ app.get("/health", (c) => c.json({ ok: true }));
 app.route("/auth", authRoutes);
 app.route("/devices", deviceRoutes);
 app.route("/admin", adminRoutes);
+app.route("/photos", photoRoutes);
 
 app.notFound((c) => c.json({ error: { code: "not_found", message: "見つかりません" } }, 404));
 app.onError((e, c) => {

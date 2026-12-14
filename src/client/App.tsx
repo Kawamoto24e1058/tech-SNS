@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { api, ApiError, type Device, type User } from "./lib/api";
 import { clearDeviceToken, getDeviceToken } from "./lib/device";
 import { navigate, Redirect, useLocation } from "./lib/router";
+import { startUploader } from "./lib/uploadQueue";
 import { Home } from "./pages/Home";
 import { Join } from "./pages/Join";
 import { Login } from "./pages/Login";
@@ -32,13 +33,23 @@ export function App() {
   const [state, setState] = useState<Boot | null>(null);
 
   useEffect(() => {
-    boot().then(setState);
+    boot().then((s) => {
+      setState(s);
+      // 参加済みの端末なら、前回送れなかった写真の再送を始める
+      if (s.device) startUploader();
+    });
   }, []);
 
   if (!state) return <main className="page muted">読み込み中…</main>;
 
   const setUser = (user: User | null) => setState((s) => ({ ...s!, user }));
   const setDevice = (device: Device | null) => setState((s) => ({ ...s!, device }));
+
+  async function deviceRevoked() {
+    await clearDeviceToken();
+    setDevice(null);
+    navigate("/join", true);
+  }
 
   async function logout() {
     await api("/auth/logout", { method: "POST" }).catch(() => {});
@@ -55,6 +66,6 @@ export function App() {
       if (!state.user) return <Redirect to={`/login?next=${encodeURIComponent(path)}`} />;
       return <Review user={state.user} onLogout={logout} />;
     default:
-      return <Home device={state.device} user={state.user} />;
+      return <Home device={state.device} user={state.user} onDeviceRevoked={deviceRevoked} />;
   }
 }

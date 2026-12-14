@@ -2,6 +2,7 @@ import { useState, type FormEvent } from "react";
 import { api, ApiError, type Device } from "../lib/api";
 import { isIOS, isStandalone, setDeviceToken } from "../lib/device";
 import { navigate } from "../lib/router";
+import { startUploader } from "../lib/uploadQueue";
 
 const formatCode = (v: string) => {
   const s = v.toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 10);
@@ -61,6 +62,7 @@ function JoinForm({ initialCode, onJoined }: { initialCode: string; onJoined: (d
       const res = await api<{ device: Device; token: string }>("/devices/join", { body: { code, name } });
       await setDeviceToken(res.token);
       onJoined(res.device);
+      startUploader();
       navigate("/", true);
     } catch (err) {
       setError(err instanceof ApiError ? err.message : "エラーが発生しました");

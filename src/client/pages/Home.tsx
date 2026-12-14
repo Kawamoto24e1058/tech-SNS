@@ -1,17 +1,18 @@
 import type { Device, User } from "../lib/api";
 import { navigate, Redirect } from "../lib/router";
+import { Camera } from "./Camera";
 
 /** 入口。端末の鍵があれば撮影画面、ログイン済みなら承認画面へ */
-export function Home({ device, user }: { device: Device | null; user: User | null }) {
-  if (device) {
-    return (
-      <main className="page">
-        <h1>撮影</h1>
-        <p>{device.name} さんとして参加中です。</p>
-        <p className="muted">撮影画面は準備中です。</p>
-      </main>
-    );
-  }
+export function Home({
+  device,
+  user,
+  onDeviceRevoked,
+}: {
+  device: Device | null;
+  user: User | null;
+  onDeviceRevoked: () => void;
+}) {
+  if (device) return <Camera device={device} onRevoked={onDeviceRevoked} />;
   if (user) return <Redirect to="/review" />;
   return (
     <main className="page stack">
