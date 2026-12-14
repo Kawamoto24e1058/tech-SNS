@@ -3,10 +3,13 @@ import type { Device } from "../lib/api";
 import { composeStory, type ComposedImage } from "../lib/image";
 import { enqueue, subscribe, type QueueState } from "../lib/uploadQueue";
 
-type Shot = { image: ComposedImage; url: string; takenAt: number };
+// fromCamera: アプリから呼んだカメラで撮った写真。写真アプリに残らないため「端末に保存」を出す
+type Shot = { image: ComposedImage; url: string; takenAt: number; original: File; fromCamera: boolean };
 
 export function Camera({ device, onRevoked }: { device: Device; onRevoked: () => void }) {
   const inputRef = useRef<HTMLInputElement>(null);
+  const libraryRef = useRef<HTMLInputElement>(null);
+  const [saved, setSaved] = useState(false);
   const [shot, setShot] = useState<Shot | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -30,25 +33,52 @@ export function Camera({ device, onRevoked }: { device: Device; onRevoked: () =>
   }, []);
   useEffect(() => () => { if (shot) URL.revokeObjectURL(shot.url); }, [shot]);
 
-  async function onFile(file: File | undefined) {
+  async function onFile(file: File | undefined, fromCamera: boolean) {
     if (!file) return;
     setError("");
     setBusy(true);
+    setSaved(false);
     try {
-      const takenAt = Date.now();
+      // 写真アプリから選んだ場合はファイルの日時を撮影時刻とみなす（古すぎる日時はサーバー側で受信時刻に置き換える）
+      const takenAt = fromCamera ? Date.now() : file.lastModified || Date.now();
       const image = await composeStory(file);
-      setShot({ image, url: URL.createObjectURL(image.blob), takenAt });
+      setShot({ image, url: URL.createObjectURL(image.blob), takenAt, original: file, fromCamera });
     } catch {
       setError("写真を読み込めませんでした。もう一度撮影してください");
     } finally {
       setBusy(false);
-      if (inputRef.current) inputRef.current.value = ""; // 同じ写真を続けて選べるように
+      // 同じ写真を続けて選べるように
+      if (inputRef.current) inputRef.current.value = "";
+      if (libraryRef.current) libraryRef.current.value = "";
     }
+  }
+
+  /** 元の写真を写真アプリに保存する（共有メニューの「画像を保存」） */
+  async function saveOriginal() {
+    if (!shot) return;
+    const file = shot.original;
+    const nav = navigator as Navigator & { canShare?: (d: ShareData) => boolean };
+    try {
+      if (nav.canShare?.({ files: [file] })) {
+        await navigator.share({ files: [file] });
+        setSaved(true);
+        return;
+      }
+    } catch (e) {
+      if (e instanceof DOMException && e.name === "AbortError") return; // 共有メニューを閉じただけ
+    }
+    // 共有に対応していない端末ではダウンロードにする
+    const a = document.createElement("a");
+    a.href = URL.createObjectURL(file);
+    a.download = file.name || `photo-${shot.takenAt}.jpg`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 10_000);
+    setSaved(true);
   }
 
   async function send(instant: boolean) {
     if (!shot) return;
-    await enqueue(shot.image.blob, shot.takenAt, instant);
+    await enqueue(shot.image.blob, shot.image.thumb, shot.takenAt, instant);
     setShot(null);
     setFlash(instant ? "送りました（すぐ投稿）" : "送りました");
     setTimeout(() => setFlash(""), 2500);
@@ -61,6 +91,11 @@ export function Camera({ device, onRevoked }: { device: Device; onRevoked: () =>
         <img className="story-preview" src={shot.url} alt="撮影した写真のプレビュー" />
         <button type="button" onClick={() => send(false)}>送る</button>
         <button type="button" className="secondary" onClick={() => send(true)}>すぐストーリーズに出す</button>
+        {shot.fromCamera && (
+          <button type="button" className="link" onClick={saveOriginal}>
+            {saved ? "端末に保存しました" : "元の写真を端末にも保存"}
+          </button>
+        )}
         <button type="button" className="link" onClick={() => setShot(null)}>撮り直す</button>
       </main>
     );
@@ -78,7 +113,18 @@ export function Camera({ device, onRevoked }: { device: Device; onRevoked: () =>
           capture="environment"
           hidden
           disabled={busy}
-          onChange={(e) => onFile(e.target.files?.[0])}
+          onChange={(e) => onFile(e.target.files?.[0], true)}
+        />
+      </label>
+      <label className="link-button">
+        写真アプリから選ぶ
+        <input
+          ref={libraryRef}
+          type="file"
+          accept="image/*"
+          hidden
+          disabled={busy}
+          onChange={(e) => onFile(e.target.files?.[0], false)}
         />
       </label>
       {error && <p className="error" role="alert">{error}</p>}

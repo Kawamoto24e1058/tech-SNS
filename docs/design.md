@@ -69,7 +69,10 @@
 | POST /api/admin/users/:id/revoke-sessions | 管理者 | その人のログインをすべて切る |
 | GET/POST /api/admin/invites, DELETE /api/admin/invites/:id | 管理者 | 招待コード（既定 7 日、最大 30 日、回数上限任意） |
 | GET /api/admin/devices, DELETE /api/admin/devices/:id | 管理者 | 撮影者の端末と無効化 |
-| POST /api/photos | 端末の鍵 | 写真の受け取り（本文は JPEG、8 MB まで、1 端末 1 日 300 枚まで） |
+| POST /api/photos | 端末の鍵 | 写真の受け取り（multipart: image・thumb・takenAt・instant。8 MB まで、1 端末 1 日 300 枚まで） |
+| GET /api/review/photos?status=&before= | 承認者 | 写真の一覧（撮影時刻の新しい順に 60 枚ずつ） |
+| GET /api/review/photos/:id/image(?size=thumb) | 承認者 | 画像の配信（R2 から。端末にのみキャッシュ） |
+| POST /api/review/decide | 承認者 | まとめて承認・却下（承認待ちのものだけ更新する先勝ち。処理済みは skipped） |
 
 安全対策:
 - ワンタイムコード・招待コードは HMAC（AUTH_SECRET）、セッション ID・端末の鍵は SHA-256 で保存
@@ -84,7 +87,7 @@
 | / | 入口。端末の鍵があれば撮影画面、ログイン済みなら /review へ |
 | /login | メール入力 → 6 桁コード入力（再送は 60 秒後から、`?next=` で戻り先指定） |
 | /join | iPhone の Safari ならホーム画面追加の案内とコードのコピー、ホーム画面から開けば参加フォーム |
-| /review | 承認画面（準備中）。未ログインなら /login?next=/review へ |
+| /review | 承認画面。承認待ち・承認済み・却下のタブ、サムネイル一覧、まとめて承認・却下、拡大して 1 枚ずつ判断 |
 
 - 端末の鍵は IndexedDB に保存（Service Worker からも読めるように）
 - ホーム画面用に manifest.webmanifest を用意。アイコンはデザイン確定時に追加する
@@ -98,11 +101,13 @@
 - サーバー側でも APP1（EXIF・XMP）、APP3〜15、COM を除去してから R2 に保存（ICC プロファイルは残す）
 - 同じ画像（SHA-256 一致）は二重登録せず、既存の写真を返す（再送しても安全）
 - 承認ありなら pending、承認なしなら approved。承認なしで「すぐ投稿」なら投稿キューに入れる
-- 未対応: 原本の端末ギャラリー保存（`capture` で撮った写真はカメラロールに残らない）
+- 原本の扱い（A＋B）: アプリのカメラで撮った写真はカメラロールに残らないため、プレビューに「元の写真を端末にも保存」（共有メニュー経由）を出す。標準カメラで撮ってから「写真アプリから選ぶ」こともできる
+- 一覧用に 270×480 の縮小版も端末で作り、本体と一緒に送る（R2 では `<id>.thumb.jpg`）
 
 ## 未着手（次の作業）
 
 1. Meta 開発者アカウントでの実機検証（ストーリーズ投稿、署名付き URL の取得可否）
-2. 承認画面（9:16 加工・EXIF 除去・IndexedDB 一時保存・再送）
+2. 管理画面（承認者の追加、招待 QR、端末の管理、設定）
+3. 投稿処理（Cron・Meta API）（9:16 加工・EXIF 除去・IndexedDB 一時保存・再送）
 4. 承認画面・設定画面
 5. Cron の投稿処理・トークン自動更新・死活通知

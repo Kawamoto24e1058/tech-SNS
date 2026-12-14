@@ -1,5 +1,6 @@
 import { Hono } from "hono";
 import { csrf } from "hono/csrf";
+import { HTTPException } from "hono/http-exception";
 import { secureHeaders } from "hono/secure-headers";
 import { createDb } from "./db";
 import type { AppEnv } from "./env";
@@ -8,6 +9,7 @@ import { authRoutes } from "./routes/auth";
 import { deviceRoutes } from "./routes/devices";
 import { adminRoutes } from "./routes/admin";
 import { photoRoutes } from "./routes/photos";
+import { reviewRoutes } from "./routes/review";
 
 const app = new Hono<AppEnv>().basePath("/api");
 
@@ -36,9 +38,14 @@ app.route("/auth", authRoutes);
 app.route("/devices", deviceRoutes);
 app.route("/admin", adminRoutes);
 app.route("/photos", photoRoutes);
+app.route("/review", reviewRoutes);
 
 app.notFound((c) => c.json({ error: { code: "not_found", message: "見つかりません" } }, 404));
 app.onError((e, c) => {
+  // csrf() などが投げる HTTPException は、その状態コード（403 など）のまま返す
+  if (e instanceof HTTPException) {
+    return c.json({ error: { code: "forbidden", message: "不正なリクエストです" } }, e.status);
+  }
   console.error(e);
   return c.json({ error: { code: "internal", message: "エラーが発生しました" } }, 500);
 });

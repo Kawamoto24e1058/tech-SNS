@@ -8,6 +8,7 @@ import { getDeviceToken } from "./device";
 export type QueueItem = {
   id: string;
   data: ArrayBuffer; // Blob より ArrayBuffer の方が古い Safari の IndexedDB で安定する
+  thumb: ArrayBuffer;
   takenAt: number;
   instant: boolean;
   createdAt: number;
@@ -48,10 +49,11 @@ async function count() {
   return (await entries(store)).length;
 }
 
-export async function enqueue(blob: Blob, takenAt: number, instant: boolean) {
+export async function enqueue(blob: Blob, thumb: Blob, takenAt: number, instant: boolean) {
   const item: QueueItem = {
     id: crypto.randomUUID(),
     data: await blob.arrayBuffer(),
+    thumb: await thumb.arrayBuffer(),
     takenAt,
     instant,
     createdAt: Date.now(),
@@ -76,17 +78,17 @@ export async function flush(): Promise<void> {
       .sort((a, b) => a.createdAt - b.createdAt);
 
     for (const item of items) {
+      const form = new FormData();
+      form.append("image", new Blob([item.data], { type: "image/jpeg" }), "image.jpg");
+      form.append("thumb", new Blob([item.thumb], { type: "image/jpeg" }), "thumb.jpg");
+      form.append("takenAt", String(item.takenAt));
+      form.append("instant", item.instant ? "1" : "0");
       let res: Response;
       try {
         res = await fetch("/api/photos", {
           method: "POST",
-          headers: {
-            "content-type": "image/jpeg",
-            authorization: `Bearer ${token}`,
-            "x-taken-at": String(item.takenAt),
-            "x-instant": item.instant ? "1" : "0",
-          },
-          body: item.data,
+          headers: { authorization: `Bearer ${token}` },
+          body: form,
         });
       } catch {
         // 通信できない: 残りも送れないので、少し待ってからやり直す

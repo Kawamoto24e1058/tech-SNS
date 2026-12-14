@@ -7,7 +7,15 @@ export const STORY_W = 1080;
 export const STORY_H = 1920;
 const QUALITY = 0.88;
 
-export type ComposedImage = { blob: Blob; width: number; height: number };
+export type ComposedImage = { blob: Blob; thumb: Blob; width: number; height: number };
+
+const THUMB_W = 270;
+const THUMB_H = 480;
+
+const toJpeg = (canvas: HTMLCanvasElement, quality: number) =>
+  new Promise<Blob>((resolve, reject) =>
+    canvas.toBlob((b) => (b ? resolve(b) : reject(new Error("encode failed"))), "image/jpeg", quality),
+  );
 
 export async function composeStory(file: Blob): Promise<ComposedImage> {
   const src = await createImageBitmap(file, { imageOrientation: "from-image" });
@@ -50,10 +58,16 @@ export async function composeStory(file: Blob): Promise<ComposedImage> {
       ctx.drawImage(src, Math.round((STORY_W - w) / 2), Math.round((STORY_H - h) / 2), w, h);
     }
 
-    const blob = await new Promise<Blob>((resolve, reject) =>
-      canvas.toBlob((b) => (b ? resolve(b) : reject(new Error("encode failed"))), "image/jpeg", QUALITY),
-    );
-    return { blob, width: STORY_W, height: STORY_H };
+    // 承認画面の一覧用の縮小版（通信量を抑えるため）
+    const t = document.createElement("canvas");
+    t.width = THUMB_W;
+    t.height = THUMB_H;
+    const tctx = t.getContext("2d")!;
+    tctx.imageSmoothingQuality = "high";
+    tctx.drawImage(canvas, 0, 0, THUMB_W, THUMB_H);
+
+    const [blob, thumb] = await Promise.all([toJpeg(canvas, QUALITY), toJpeg(t, 0.75)]);
+    return { blob, thumb, width: STORY_W, height: STORY_H };
   } finally {
     src.close();
   }
