@@ -6,6 +6,9 @@ export default defineConfig({
     compatibilityDate: "2026-12-01",
     entrypoint: "src/worker/index.ts",
     observability: { enabled: true },
+    workersDev: true,
+    // プレビュー URL は本番と同じ D1/R2 を使うため無効にする
+    previewUrls: false,
     assets: {
       notFoundHandling: "single-page-application",
       runWorkerFirst: ["/api/*"],
@@ -13,7 +16,7 @@ export default defineConfig({
     // Cron の時刻は UTC。15 分ごとに起動し、自動ピックの時刻判定は D1 の設定（日本時間）と照合する
     triggers: [triggers.scheduled({ schedule: "*/15 * * * *" })],
     env: {
-      APP_ORIGIN: bindings.text("http://localhost:5173"),
+      APP_ORIGIN: bindings.secret(), // 公開 URL。本番: https://tech-sns.momotech.workers.dev / ローカル: .dev.vars で http://localhost:5173
       // 秘密情報は .dev.vars（ローカル）と Secrets（本番）で設定する
       AUTH_SECRET: bindings.secret(), // ワンタイムコード・招待コードの HMAC 鍵（32 バイト以上の乱数）
       RESEND_API_KEY: bindings.secret(), // 未設定ならメールを送らずログに出す（開発用）
@@ -29,8 +32,7 @@ export default defineConfig({
       IG_OAUTH_BASE: bindings.secret(),
       IG_TOKEN_BASE: bindings.secret(),
       IG_API_VERSION: bindings.secret(), // 例: "v23.0"。未設定なら Meta 側の既定
-      // D1 / R2 は初回デプロイ時に自動作成される（id 未指定）
-      DB: bindings.d1({ name: "tech-sns" }),
+      DB: bindings.d1({ name: "tech-sns", id: "0a0b55f9-3553-4646-adf8-f26e0c59a0ac" }),
       PHOTOS: bindings.r2({ name: "tech-sns-photos" }),
     },
   },

@@ -50,4 +50,16 @@ npm run db:migrate:local                # ローカルに適用（先に npm run
 npm run db:migrate:remote -- <DB の ID> # 本番に適用
 ```
 
-D1 / R2 は初回デプロイ（`npm run deploy`）で自動作成される。作成後に表示される D1 の ID を上記コマンドに渡す。
+本番の D1 の ID は `cloudflare.config.ts` に書いてある（`0a0b55f9-3553-4646-adf8-f26e0c59a0ac`）。
+
+## 本番（https://tech-sns.momotech.workers.dev）
+
+```bash
+npm run deploy                          # ビルドして Worker をデプロイ（cron もこれで登録される）
+npx cf workers secrets update --worker tech-sns --type secret_text   # 秘密情報を変える（使い方は --help）
+```
+
+- 秘密情報（`AUTH_SECRET` など）はすべて必須扱い。使わないものも空文字で登録してある
+- 本番では `IG_GRAPH_BASE` / `IG_OAUTH_BASE` / `IG_TOKEN_BASE` は空のままにする（空なら本物の Meta に繋ぐ）
+- `RESEND_API_KEY` が空の間は、ログインコードはメールで送られず Worker のログに出る
+- プレビュー URL は本番と同じ D1/R2 を使うため無効にしている
