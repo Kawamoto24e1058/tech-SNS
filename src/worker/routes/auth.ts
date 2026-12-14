@@ -140,8 +140,7 @@ authRoutes.post("/logout", async (c) => {
   return c.json({ ok: true });
 });
 
-authRoutes.get("/me", (c) => {
-  const user = c.var.user;
-  if (!user) return err(c, 401, "unauthenticated", "ログインしてください");
-  return c.json({ user, sessionCreatedAt: c.var.session?.createdAt });
-});
+/** 未ログインでもエラーにせず user: null を返す（起動時の確認で毎回 401 を出さないため） */
+authRoutes.get("/me", (c) =>
+  c.json({ user: c.var.user ?? null, sessionCreatedAt: c.var.session?.createdAt ?? null }),
+);

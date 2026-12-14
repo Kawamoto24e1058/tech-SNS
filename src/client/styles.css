@@ -1,0 +1,32 @@
+/* 仮のスタイル。デザインは後で調整する */
+:root {
+  color-scheme: light dark;
+  font-family: system-ui, -apple-system, "Hiragino Sans", sans-serif;
+  line-height: 1.6;
+}
+* { box-sizing: border-box; }
+body { margin: 0; }
+.page {
+  max-width: 480px;
+  margin: 0 auto;
+  padding: max(24px, env(safe-area-inset-top)) 20px max(24px, env(safe-area-inset-bottom));
+}
+.stack { display: flex; flex-direction: column; gap: 16px; }
+.row { display: flex; gap: 16px; flex-wrap: wrap; }
+label { display: flex; flex-direction: column; gap: 6px; font-weight: 600; }
+/* iOS は 16px 未満の入力欄にフォーカスすると拡大するため 16px 以上にする */
+input { font-size: 18px; padding: 12px; border: 1px solid #8888; border-radius: 10px; }
+button {
+  font-size: 17px; padding: 14px; border: 0; border-radius: 12px;
+  background: #2563eb; color: #fff; font-weight: 600; min-height: 48px;
+}
+button:disabled { opacity: 0.5; }
+button.secondary { background: #8882; color: inherit; }
+button.link { background: none; color: #2563eb; padding: 4px 0; min-height: 0; font-weight: 500; }
+.muted { opacity: 0.7; }
+.small { font-size: 14px; }
+.error { color: #dc2626; margin: 0; }
+.notice { background: #f59e0b22; padding: 12px; border-radius: 10px; }
+.card { border: 1px solid #8884; border-radius: 12px; padding: 16px; }
+.code { font-family: ui-monospace, monospace; font-size: 28px; letter-spacing: 0.1em; margin: 0; text-align: center; }
+.steps li { margin-bottom: 8px; }

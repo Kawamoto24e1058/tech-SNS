@@ -62,7 +62,7 @@
 | POST /api/auth/otp/request | なし | コード発行。未登録でも同じ応答。1 分に 1 回・1 時間に 5 回まで |
 | POST /api/auth/otp/verify | なし | コード照合 → セッション Cookie 発行。5 回失敗でコード無効 |
 | POST /api/auth/logout | なし | セッション失効 |
-| GET /api/auth/me | ログイン | ログイン中の人 |
+| GET /api/auth/me | なし | ログイン中の人（未ログインなら user: null） |
 | POST /api/devices/join | なし | 招待コード + 名前 → 端末の鍵（この応答でのみ返す） |
 | GET /api/devices/me | 端末の鍵 | 端末情報 |
 | GET/POST /api/admin/users, PATCH/DELETE /api/admin/users/:id | 管理者（追加・変更・無効化はログインから 24 時間以内） | 承認者・管理者の管理 |
@@ -76,10 +76,21 @@
 - 書き込み系は同一オリジンのみ受け付け（hono/csrf + Origin / Sec-Fetch-Site の確認）
 - 最初の管理者は BOOTSTRAP_ADMIN_EMAIL（管理者が 0 人のときだけ有効）
 
+## 画面（実装済み・見た目は仮）
+
+| パス | 内容 |
+|---|---|
+| / | 入口。端末の鍵があれば撮影画面（準備中）、ログイン済みなら /review へ |
+| /login | メール入力 → 6 桁コード入力（再送は 60 秒後から、`?next=` で戻り先指定） |
+| /join | iPhone の Safari ならホーム画面追加の案内とコードのコピー、ホーム画面から開けば参加フォーム |
+| /review | 承認画面（準備中）。未ログインなら /login?next=/review へ |
+
+- 端末の鍵は IndexedDB に保存（Service Worker からも読めるように）
+- ホーム画面用に manifest.webmanifest を用意。アイコンはデザイン確定時に追加する
+
 ## 未着手（次の作業）
 
 1. Meta 開発者アカウントでの実機検証（ストーリーズ投稿、署名付き URL の取得可否）
-2. ログイン画面・参加画面（フロント）
-3. 撮影画面（9:16 加工・EXIF 除去・IndexedDB 一時保存・再送）
+2. 撮影画面（9:16 加工・EXIF 除去・IndexedDB 一時保存・再送）
 4. 承認画面・設定画面
 5. Cron の投稿処理・トークン自動更新・死活通知
