@@ -64,6 +64,7 @@ authRoutes.post("/otp/request", async (c) => {
   }
 
   const code = randomOtp();
+  const codeHash = await hmacHex(c.env.AUTH_SECRET, `otp:${email}:${code}`);
   await db.batch([
     // 以前のコードは無効にし、最新の 1 つだけを有効にする
     db
@@ -73,7 +74,7 @@ authRoutes.post("/otp/request", async (c) => {
     db.insert(schema.otpCodes).values({
       id: crypto.randomUUID(),
       email,
-      codeHash: await hmacHex(c.env.AUTH_SECRET, `otp:${email}:${code}`),
+      codeHash,
       expiresAt: now + OTP_TTL,
       createdAt: now,
     }),
@@ -81,7 +82,12 @@ authRoutes.post("/otp/request", async (c) => {
     db.delete(schema.otpCodes).where(lt(schema.otpCodes.expiresAt, now - 24 * 60 * MINUTE)),
   ]);
 
-  await sendOtpMail(c.env, email, code);
+  try {
+    await sendOtpMail(c.env, email, code);
+  } catch {
+    // 送信回数の制限はそのまま数える（失敗を繰り返して SMTP のアカウントがロックされるのを防ぐ）
+    return err(c, 502, "mail_failed", "メールを送れませんでした。時間をおいて試すか、管理者に連絡してください");
+  }
   return ok;
 });
 

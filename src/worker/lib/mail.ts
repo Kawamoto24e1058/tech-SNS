@@ -37,8 +37,10 @@ export async function sendOtpMail(env: Env, to: string, code: string): Promise<v
         subject,
         text,
       },
-    ).catch(() => {
-      // 宛先やコードはログに残さない
+    ).catch((e: unknown) => {
+      // 原因（SMTP サーバーの応答）だけ残す。宛先・コード・パスワードは出さない
+      const reason = (e instanceof Error ? e.message : String(e)).replace(/[^\s@]+@[^\s@]+/g, "<addr>").slice(0, 300);
+      console.error(`[mail:smtp] send failed: ${reason}`);
       throw new Error("mail send failed: smtp");
     });
     return;
