@@ -15,7 +15,10 @@ export async function sendOtpMail(env: Env, to: string, code: string): Promise<v
     "心当たりがない場合は、このメールを無視してください。",
   ].join("\n");
 
-  if (env.SMTP_USER && env.SMTP_PASS) {
+  // 管理画面から貼り付けたときの前後の空白や、アプリパスワードの区切りスペースを取り除く
+  const smtpUser = (env.SMTP_USER ?? "").trim();
+  const smtpPass = (env.SMTP_PASS ?? "").replace(/\s+/g, "");
+  if (smtpUser && smtpPass) {
     // SMTP_HOST は "host" か "host:port"。465 番は最初から TLS、それ以外は STARTTLS
     const [host, portStr] = (env.SMTP_HOST || "smtp.gmail.com").split(":");
     const port = Number(portStr || 465);
@@ -24,7 +27,7 @@ export async function sendOtpMail(env: Env, to: string, code: string): Promise<v
         host,
         port,
         secure: port === 465,
-        credentials: { username: env.SMTP_USER, password: env.SMTP_PASS },
+        credentials: { username: smtpUser, password: smtpPass },
         authType: ["plain", "login"],
         logLevel: LogLevel.NONE, // 認証情報や宛先をログに出さない
         socketTimeoutMs: 15_000,
@@ -32,7 +35,7 @@ export async function sendOtpMail(env: Env, to: string, code: string): Promise<v
       },
       {
         // Gmail は送信元をログインしたアカウントに書き換えるので、アドレスは SMTP_USER に合わせる
-        from: { name: senderName(env.MAIL_FROM), email: env.SMTP_USER },
+        from: { name: senderName(env.MAIL_FROM), email: smtpUser },
         to: { email: to },
         subject,
         text,
