@@ -3,6 +3,7 @@ import QRCode from "qrcode";
 import { api, ApiError, type User } from "../lib/api";
 import { navigate } from "../lib/router";
 import { Posts } from "./AdminPosts";
+import { Shell } from "../components/Shell";
 import { composeStory } from "../lib/image";
 
 type Tab = "posts" | "invites" | "devices" | "members" | "settings";
@@ -45,11 +46,7 @@ export function Admin({ user }: { user: User }) {
   };
 
   return (
-    <main className="page stack">
-      <div className="row spread">
-        <h1 style={{ margin: 0 }}>管理</h1>
-        <button type="button" className="link" onClick={() => navigate("/review")}>承認画面へ</button>
-      </div>
+    <Shell user={user} title="管理">
       <div className="tabs" role="tablist">
         {TABS.map((t) => (
           <button
@@ -74,7 +71,7 @@ export function Admin({ user }: { user: User }) {
       {tab === "devices" && <Devices />}
       {tab === "members" && <Members me={user} />}
       {tab === "settings" && <Settings />}
-    </main>
+    </Shell>
   );
 }
 
@@ -408,7 +405,7 @@ function Library() {
   return (
     <Section title="自動投稿する写真を登録">
       <p className="small muted" style={{ margin: 0 }}>
-        告知画像などを登録できます。日時を入れるとその日時に、空のままなら「設定」の自動投稿の時刻に、部員の「ためておく」写真と一緒に候補になります。
+        告知画像などを登録できます。日時を入れるとその日時に、空のままなら「設定」の自動投稿の時刻に、「写真」画面で「自動投稿へ」を選んだ写真と一緒に候補になります。
       </p>
       <form onSubmit={upload} className="stack">
         <input ref={fileRef} type="file" accept="image/*" multiple />
@@ -629,7 +626,7 @@ function Settings() {
           checked={form.autopickEnabled}
           onChange={(v) => set("autopickEnabled", v)}
           label="たまった写真から自動で投稿する"
-          help="決めた時刻に、承認済みの写真から 1 枚を選んでストーリーズに出します。"
+          help="決めた時刻に、「自動投稿」に入れた写真（と管理者が登録した写真）から 1 枚を選んでストーリーズに出します。ストックやボツの写真は出ません。"
         />
         <fieldset className="stack" disabled={!form.autopickEnabled} style={{ border: 0, padding: 0, margin: 0, gap: 12 }}>
           <div className="stack" style={{ gap: 6 }}>

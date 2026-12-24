@@ -77,6 +77,8 @@
 | GET /api/admin/club-link, POST（作る・作り直す。24 時間以内）, DELETE（止める） | 管理者 | 部の参加リンク（期限・人数なし。コードは AES-GCM で暗号化して保存し、管理者は何度でも表示できる）。使用中は「承認あり」を外せない |
 | GET /api/manifest?join= | なし | ホーム画面用の設定。招待コードを開始 URL に入れ、追加したアプリでコードが入った状態にする |
 | GET /api/admin/devices, PATCH（trusted）, DELETE /api/admin/devices/:id | 管理者 | 撮影者の端末・信頼済み（承認なしで投稿）・無効化 |
+| GET /api/review/photos?view=pending\|stock\|auto\|rejected | 承認者 | 承認待ち / ストック（自動では出ない）/ 自動投稿の候補 / ボツ |
+| POST /api/review/stock | 承認者 | 承認済み・未投稿の写真に post（今すぐ）/ auto（自動投稿へ）/ unauto / discard（ボツ） |
 | GET/POST /api/admin/library, DELETE /api/admin/library/:id | 管理者 | 自動投稿用の写真（告知画像など）。scheduledAt があれば日時指定、なければ自動投稿の候補（鮮度制限なし） |
 | GET /api/admin/settings, PUT /api/admin/settings | 管理者（変更はログインから 24 時間以内） | 承認の有無・自動投稿の時刻（日本時間）・曜日・鮮度・遅延の閾値 |
 | POST /api/photos | 端末の鍵 | 写真の受け取り（multipart: image・thumb・takenAt・instant。8 MB まで、1 端末 1 日 300 枚まで） |
@@ -158,3 +160,7 @@ Discord Webhook（`DISCORD_WEBHOOK_URL`）。未設定ならログに出す。�
 3. 写真の保存期間による整理・バックアップ（GitHub Actions）（9:16 加工・EXIF 除去・IndexedDB 一時保存・再送）
 4. 承認画面・設定画面
 5. Cron の投稿処理・トークン自動更新・死活通知
+
+## 自動投稿に出る写真のルール
+- 自動投稿（autopick）は `photos.auto_post = 1` の写真だけを使う。人が「自動投稿へ」を選んだもの、または管理者が日時なしで登録したもの。
+- 撮影者の「ストックに保存」、承認しただけの写真、ボツ（rejected）は自動では出ない。信頼済みの撮影者でも同じ。

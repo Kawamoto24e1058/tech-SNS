@@ -31,14 +31,14 @@ function Start() {
         <img src="/apple-touch-icon.png" alt="" width={64} height={64} className="hero-icon" />
         <h1 style={{ margin: 0 }}>テック部 ストーリーズ</h1>
         <p className="muted" style={{ margin: 0 }}>
-          撮った写真が、確認のあと部の Instagram ストーリーズに投稿されます。
+          撮ってボタンを押すだけで、部の Instagram ストーリーズに投稿できます。
         </p>
       </header>
 
       <ol className="flow" aria-label="投稿までの流れ">
-        <li><strong>撮る</strong><span>部員がこのアプリで撮影して送る</span></li>
-        <li><strong>確認</strong><span>承認者が出してよいかチェック</span></li>
-        <li><strong>投稿</strong><span>決まった時刻にストーリーズへ</span></li>
+        <li><strong>撮る</strong><span>開くとすぐカメラ</span></li>
+        <li><strong>投稿</strong><span>ボタン 1 つでストーリーへ</span></li>
+        <li><strong>自動投稿</strong><span>選んだ写真を決まった時刻に</span></li>
       </ol>
 
       <section className="card stack">

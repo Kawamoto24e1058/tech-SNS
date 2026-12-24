@@ -146,7 +146,7 @@ async function processOne(env: Env, db: DB, post: Post, igUserId: string, token:
 }
 
 /**
- * 自動ピック。設定した時刻（日本時間）・曜日に、承認済みでまだ投稿していない新しい写真から 1 枚選ぶ。
+ * 自動ピック。設定した時刻（日本時間）・曜日に、「自動投稿に入れる」が選ばれ、まだ投稿していない写真から 1 枚選ぶ。
  * Cron は 15 分ごとなので、「時刻 ≦ 今 < 時刻 + 15 分」の枠で 1 回だけ実行する。
  */
 export async function runAutopick(env: Env, db: DB, now = Date.now()) {
@@ -169,6 +169,8 @@ export async function runAutopick(env: Env, db: DB, now = Date.now()) {
       .where(
         and(
           eq(schema.photos.status, "approved"),
+          // 人が「自動投稿に入れる」を選んだ写真だけ。ボツやストックのままの写真は出さない
+          eq(schema.photos.autoPost, true),
           isNull(schema.photos.deletedAt),
           // 管理者が登録した写真は古くなっても使う
           or(eq(schema.photos.source, "library"), gte(schema.photos.takenAt, now - settings.freshnessDays * DAY)),

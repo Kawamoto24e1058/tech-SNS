@@ -95,6 +95,8 @@ export const photos = sqliteTable(
     instantRequested: integer("instant_requested", { mode: "boolean" }).notNull().default(false), // 撮影者が「すぐ投稿」を選んだか
     // device: 撮影者が撮った写真 / library: 管理者が自動投稿用に登録した写真（告知画像など。鮮度の制限なし）
     source: text("source", { enum: ["device", "library"] }).notNull().default("device"),
+    /** 自動投稿に使ってよいと、承認者・管理者が選んだか（選ばれていないストックは自動では出ない） */
+    autoPost: integer("auto_post", { mode: "boolean" }).notNull().default(false),
     uploadedBy: text("uploaded_by").references(() => users.id),
     reviewedBy: text("reviewed_by").references(() => users.id),
     reviewedAt: integer("reviewed_at"),

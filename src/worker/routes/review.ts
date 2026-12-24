@@ -1,5 +1,5 @@
 import { Hono } from "hono";
-import { and, desc, eq, inArray, isNull, lt } from "drizzle-orm";
+import { and, desc, eq, inArray, isNull, lt, notExists, sql } from "drizzle-orm";
 import { schema } from "../db";
 import type { AppEnv } from "../env";
 import { requireUser } from "../auth/session";
@@ -11,25 +11,35 @@ import { processPostQueue } from "../jobs/posting";
 
 const PAGE_SIZE = 60;
 const MAX_BATCH = 100;
-const STATUSES = ["pending", "approved", "rejected"] as const;
-type Status = (typeof STATUSES)[number];
 
 export const reviewRoutes = new Hono<AppEnv>();
 reviewRoutes.use("*", requireUser("approver"));
 
-/** 写真の一覧。?status=pending|approved|rejected&before=<takenAt> で古い方へページ送り */
-reviewRoutes.get("/photos", async (c) => {
-  const status = (STATUSES as readonly string[]).includes(c.req.query("status") ?? "")
-    ? (c.req.query("status") as Status)
-    : "pending";
-  const before = Number(c.req.query("before"));
+// pending: 承認待ち / stock: 承認済みで、まだ投稿も自動投稿の指定もしていない / auto: 自動投稿の候補 / rejected: ボツ
+const VIEWS = ["pending", "stock", "auto", "rejected"] as const;
+type View = (typeof VIEWS)[number];
 
-  const rows = await c.var.db
+/** 写真の一覧。?view=pending|stock|auto|rejected&before=<takenAt> で古い方へページ送り */
+reviewRoutes.get("/photos", async (c) => {
+  const db = c.var.db;
+  const raw = c.req.query("view") ?? c.req.query("status") ?? "";
+  const view: View = (VIEWS as readonly string[]).includes(raw) ? (raw as View) : "pending";
+  const before = Number(c.req.query("before"));
+  const notPosted = notExists(db.select({ x: sql`1` }).from(schema.posts).where(eq(schema.posts.photoId, schema.photos.id)));
+  const byView = {
+    pending: eq(schema.photos.status, "pending"),
+    stock: and(eq(schema.photos.status, "approved"), eq(schema.photos.autoPost, false), notPosted),
+    auto: and(eq(schema.photos.status, "approved"), eq(schema.photos.autoPost, true), notPosted),
+    rejected: eq(schema.photos.status, "rejected"),
+  }[view];
+
+  const rows = await db
     .select({
       id: schema.photos.id,
       takenAt: schema.photos.takenAt,
       status: schema.photos.status,
       instantRequested: schema.photos.instantRequested,
+      autoPost: schema.photos.autoPost,
       deviceName: schema.devices.name,
       reviewedAt: schema.photos.reviewedAt,
       reviewerName: schema.users.name,
@@ -39,7 +49,7 @@ reviewRoutes.get("/photos", async (c) => {
     .leftJoin(schema.users, eq(schema.users.id, schema.photos.reviewedBy))
     .where(
       and(
-        eq(schema.photos.status, status),
+        byView,
         isNull(schema.photos.deletedAt),
         Number.isFinite(before) && before > 0 ? lt(schema.photos.takenAt, before) : undefined,
       ),
@@ -109,5 +119,38 @@ reviewRoutes.post("/decide", async (c) => {
   if (updatedIds.length > 0) {
     await audit(db, user.id, decision === "approved" ? "photo.approve" : "photo.reject", null, { ids: updatedIds });
   }
+  return c.json({ updated: updatedIds, skipped: ids.filter((id) => !updatedIds.includes(id)) });
+});
+
+/**
+ * 承認済みでまだ投稿していない写真の扱いを決める（まとめて可）。
+ *   post: 今すぐ投稿 / auto: 自動投稿の候補に入れる / unauto: 候補から外す（ストックに戻す） / discard: ボツにする
+ */
+reviewRoutes.post("/stock", async (c) => {
+  const db = c.var.db;
+  const body = await readJson(c);
+  const action = ["post", "auto", "unauto", "discard"].includes(body.action as string) ? (body.action as string) : null;
+  const ids = Array.isArray(body.ids) ? [...new Set(body.ids.filter((v): v is string => typeof v === "string"))] : [];
+  if (!action) return err(c, 400, "invalid_action", "操作を指定してください");
+  if (ids.length === 0 || ids.length > MAX_BATCH) return err(c, 400, "invalid_ids", `写真を 1〜${MAX_BATCH} 枚選んでください`);
+
+  const user = c.var.user!;
+  const notPosted = notExists(db.select({ x: sql`1` }).from(schema.posts).where(eq(schema.posts.photoId, schema.photos.id)));
+  const target = and(inArray(schema.photos.id, ids), eq(schema.photos.status, "approved"), isNull(schema.photos.deletedAt), notPosted);
+
+  let updated: { id: string }[];
+  if (action === "post") {
+    updated = await db.select({ id: schema.photos.id }).from(schema.photos).where(target).all();
+    for (const p of updated) await enqueueInstantPost(db, p.id);
+    if (updated.length) c.executionCtx.waitUntil(processPostQueue(c.env, db).catch((e) => console.error("[post]", e)));
+  } else {
+    const set =
+      action === "discard"
+        ? { status: "rejected" as const, reviewedBy: user.id, reviewedAt: Date.now() }
+        : { autoPost: action === "auto" };
+    updated = await db.update(schema.photos).set(set).where(target).returning({ id: schema.photos.id }).all();
+  }
+  const updatedIds = updated.map((p) => p.id);
+  if (updatedIds.length) await audit(db, user.id, `photo.${action}`, null, { ids: updatedIds });
   return c.json({ updated: updatedIds, skipped: ids.filter((id) => !updatedIds.includes(id)) });
 });

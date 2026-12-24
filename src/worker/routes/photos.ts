@@ -35,7 +35,7 @@ export async function readJpegPart(v: File | string | null, max: number) {
  * 撮影者からの写真の受け取り（multipart/form-data）
  *   image: ストーリーズ用の JPEG（1080×1920）
  *   thumb: 一覧表示用の縮小 JPEG
- *   takenAt: 撮影時刻（ミリ秒）, instant: "1" なら「投稿」（承認済みならすぐ投稿）、なければ自動投稿用にためる
+ *   takenAt: 撮影時刻（ミリ秒）, instant: "1" なら「投稿」（承認済みならすぐ投稿）、なければストックに保存（自動では出ない）
  * 再送で同じ写真が届いても二重登録しない（同じハッシュなら既存の写真を返す）。
  */
 photoRoutes.post("/", requireDevice, async (c) => {
@@ -113,6 +113,7 @@ export async function savePhoto(
     instant: boolean;
     source: "device" | "library";
     uploadedBy?: string;
+    autoPost?: boolean;
   },
 ): Promise<{ photo: { id: string; status: string }; duplicate: boolean }> {
   const sha256 = await sha256HexBytes(p.jpeg.bytes);
@@ -144,6 +145,7 @@ export async function savePhoto(
       instantRequested: p.instant,
       source: p.source,
       uploadedBy: p.uploadedBy ?? null,
+      autoPost: p.autoPost ?? false,
       ...(p.status === "approved" && { reviewedAt: now, reviewedBy: p.uploadedBy ?? null }),
     })
     .onConflictDoNothing({ target: schema.photos.sha256 })

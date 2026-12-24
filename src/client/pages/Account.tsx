@@ -1,13 +1,13 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { api, ApiError, type User } from "../lib/api";
-import { navigate } from "../lib/router";
+import { Shell } from "../components/Shell";
 import { passkeyAvailable, registerPasskey, type Passkey } from "../lib/passkey";
 
 const fmt = (ms: number) =>
   new Date(ms).toLocaleString("ja-JP", { timeZone: "Asia/Tokyo", month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit" });
 
 /** ログイン設定（パスワードの変更・Face ID の登録と削除） */
-export function Account({ user }: { user: User }) {
+export function Account({ user, onLogout }: { user: User; onLogout: () => void }) {
   const [passkeys, setPasskeys] = useState<Passkey[] | null>(null);
   const [available, setAvailable] = useState(false);
   const [message, setMessage] = useState("");
@@ -39,10 +39,7 @@ export function Account({ user }: { user: User }) {
   }
 
   return (
-    <main className="page stack">
-      <button type="button" className="back" onClick={() => navigate("/review")}>‹ 承認画面</button>
-      <h1 style={{ margin: 0 }}>ログイン設定</h1>
-      <p className="muted small" style={{ margin: 0 }}>{user.email}</p>
+    <Shell user={user} title="アカウント" sub={user.email}>
 
       <PasswordChange />
 
@@ -93,7 +90,8 @@ export function Account({ user }: { user: User }) {
         {message && <p role="status" style={{ margin: 0 }}>{message}</p>}
         {error && <p className="error" role="alert">{error}</p>}
       </section>
-    </main>
+      <button type="button" className="secondary" onClick={onLogout}>ログアウト</button>
+    </Shell>
   );
 }
 

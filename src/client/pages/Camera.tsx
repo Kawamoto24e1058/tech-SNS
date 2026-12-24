@@ -3,6 +3,7 @@ import { api, type Device, type Rules } from "../lib/api";
 import { composeStory, STORY_H, STORY_W, type ComposedImage } from "../lib/image";
 import { navigate } from "../lib/router";
 import { enqueue, subscribe, type QueueState } from "../lib/uploadQueue";
+import { IconFlip, IconImages } from "../components/Icons";
 
 // original: 端末に保存するための元画像（ライブカメラで撮った写真は写真アプリに残らないため）
 type Shot = { image: ComposedImage; url: string; takenAt: number; original: Blob; canSave: boolean };
@@ -11,14 +12,14 @@ const GUIDE_KEY = "camera-guide-seen";
 
 /** 投稿ルールを、撮る人向けの一文にする */
 function ruleText(rules: Rules | null) {
-  const times = rules?.autopickEnabled && rules.autopickTimes.length ? `${rules.autopickTimes.join("・")} ごろ` : "";
   const approval = rules?.approvalRequired ?? true;
   return {
     approval,
     post: approval ? "承認されたら、すぐストーリーに出ます" : "すぐストーリーに出ます",
-    keep: times ? `自動投稿（${times}）で使われます` : "管理者があとで使います",
+    // ストックは自動では出ない。承認する人が「自動投稿に入れる」を選んだものだけが出る
+    keep: "自動では出ません。承認する人が使うか決めます",
     posted: approval ? "送りました。承認されたらストーリーに出ます" : "投稿しました",
-    kept: "ためておきました",
+    kept: "ストックに保存しました",
   };
 }
 
@@ -235,7 +236,7 @@ export function Camera({ device, rules: initialRules, onRevoked }: { device: Dev
             <span className="btn-sub">{text.post}</span>
           </button>
           <button type="button" className="secondary two-line cam-secondary" onClick={() => send(false)}>
-            ためておく
+            ストックに保存
             <span className="btn-sub">{text.keep}</span>
           </button>
           <div className="row spread">
@@ -293,11 +294,11 @@ export function Camera({ device, rules: initialRules, onRevoked }: { device: Dev
       </div>
       <div className="cam-controls">
         <button type="button" className="cam-round" onClick={() => libraryRef.current?.click()} aria-label="撮った写真から選ぶ">
-          写真
+          <IconImages />
         </button>
         <button type="button" className={`cam-shutter${busy ? " is-busy" : ""}`} onClick={shoot} disabled={busy} aria-label="撮影する" />
         <button type="button" className="cam-round" onClick={cam.flip} disabled={cam.state !== "live"} aria-label="カメラを切り替える">
-          切替
+          <IconFlip />
         </button>
       </div>
       {hiddenInputs}
@@ -314,16 +315,16 @@ function Guide({ rules, first, onClose }: { rules: Rules | null; first: boolean;
       <h1 className="screen-title">使い方</h1>
       <ol className="guide">
         <li>
-          <strong>白い丸ボタンで撮る</strong>
-          <span>アプリを開くとすぐカメラです。前に撮った写真は左下の「写真」から。</span>
+          <strong>丸いボタンで撮る</strong>
+          <span>アプリを開くとすぐカメラです。前に撮った写真は左下のボタンから。</span>
         </li>
         <li>
           <strong>「ストーリーに投稿」を押す</strong>
           <span>{text.post}。電波がなくても、つながったら自動で送ります。</span>
         </li>
         <li>
-          <strong>迷ったら「ためておく」</strong>
-          <span>{text.keep}。</span>
+          <strong>迷ったら「ストックに保存」</strong>
+          <span>{text.keep}。ボツにされた写真が勝手に出ることはありません。</span>
         </li>
       </ol>
       <p className="muted small" style={{ margin: 0 }}>写った人が嫌がる写真や、個人情報が写った写真は送らないでください。</p>

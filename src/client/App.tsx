@@ -93,10 +93,10 @@ export function App() {
       return <Home device={state.device} rules={state.rules} user={state.user} onDeviceRevoked={deviceRevoked} />;
     case "/review":
       if (!state.user) return <Redirect to={`/login?next=${encodeURIComponent(path)}`} />;
-      return <Review user={state.user} onLogout={logout} />;
+      return <Review user={state.user} />;
     case "/account":
       if (!state.user) return <Redirect to={`/login?next=${encodeURIComponent(path)}`} />;
-      return <Account user={state.user} />;
+      return <Account user={state.user} onLogout={logout} />;
     case "/admin":
       if (!state.user) return <Redirect to={`/login?next=${encodeURIComponent(path + search)}`} />;
       if (state.user.role !== "admin") return <Redirect to="/review" />;

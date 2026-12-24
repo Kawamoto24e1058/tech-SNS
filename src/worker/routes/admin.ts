@@ -367,6 +367,8 @@ adminRoutes.post("/library", async (c) => {
     instant: false,
     source: "library",
     uploadedBy: c.var.user!.id,
+    // 管理者が自動投稿用に登録した写真なので、日時指定がなければ自動投稿の候補にする
+    autoPost: scheduledAt === null,
   });
   if (result.duplicate) return err(c, 409, "duplicate", "同じ写真がすでに登録されています");
   if (scheduledAt !== null) {
