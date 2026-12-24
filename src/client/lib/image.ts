@@ -1,23 +1,34 @@
 // ストーリーズ用の画像を端末側で作る。
-// - 1080×1920（9:16）。写真は切り抜かず全体を中央に置き、余白はぼかした写真で埋める
+// - ストーリーは 1080×1920（9:16）、通常投稿は 1080×1350（4:5）。写真は切り抜かず全体を中央に置き、余白はぼかした写真で埋める
 // - canvas で描き直して JPEG にするため、EXIF（位置情報など）は残らない
 // - 向き（Orientation）は createImageBitmap が EXIF に従って正しく回転させる
 
 export const STORY_W = 1080;
 export const STORY_H = 1920;
+export const FEED_W = 1080;
+export const FEED_H = 1350; // 通常投稿は 4:5（Instagram で縦にいちばん大きく表示される比率）
+
+export type Format = "story" | "feed";
+export const SIZE: Record<Format, { w: number; h: number }> = {
+  story: { w: STORY_W, h: STORY_H },
+  feed: { w: FEED_W, h: FEED_H },
+};
 const QUALITY = 0.88;
 
 export type ComposedImage = { blob: Blob; thumb: Blob; width: number; height: number };
 
 const THUMB_W = 270;
-const THUMB_H = 480;
 
 const toJpeg = (canvas: HTMLCanvasElement, quality: number) =>
   new Promise<Blob>((resolve, reject) =>
     canvas.toBlob((b) => (b ? resolve(b) : reject(new Error("encode failed"))), "image/jpeg", quality),
   );
 
-export async function composeStory(file: Blob): Promise<ComposedImage> {
+export const composeStory = (file: Blob) => composeImage(file, "story");
+
+/** 投稿の形式（ストーリー 9:16 / 通常投稿 4:5）の画像を作る */
+export async function composeImage(file: Blob, format: Format): Promise<ComposedImage> {
+  const { w: STORY_W, h: STORY_H } = SIZE[format];
   const src = await createImageBitmap(file, { imageOrientation: "from-image" });
   try {
     const canvas = document.createElement("canvas");
@@ -58,17 +69,20 @@ export async function composeStory(file: Blob): Promise<ComposedImage> {
       ctx.drawImage(src, Math.round((STORY_W - w) / 2), Math.round((STORY_H - h) / 2), w, h);
     }
 
-    // 承認画面の一覧用の縮小版（通信量を抑えるため）
-    const t = document.createElement("canvas");
-    t.width = THUMB_W;
-    t.height = THUMB_H;
-    const tctx = t.getContext("2d")!;
-    tctx.imageSmoothingQuality = "high";
-    tctx.drawImage(canvas, 0, 0, THUMB_W, THUMB_H);
-
-    const [blob, thumb] = await Promise.all([toJpeg(canvas, QUALITY), toJpeg(t, 0.75)]);
-    return { blob, thumb, width: STORY_W, height: STORY_H };
+    return await encode(canvas);
   } finally {
     src.close();
   }
+}
+
+/** 仕上がった canvas から、送信用の JPEG と一覧用の縮小版を作る */
+export async function encode(canvas: HTMLCanvasElement): Promise<ComposedImage> {
+  const t = document.createElement("canvas");
+  t.width = THUMB_W;
+  t.height = Math.round((THUMB_W * canvas.height) / canvas.width);
+  const tctx = t.getContext("2d")!;
+  tctx.imageSmoothingQuality = "high";
+  tctx.drawImage(canvas, 0, 0, t.width, t.height);
+  const [blob, thumb] = await Promise.all([toJpeg(canvas, QUALITY), toJpeg(t, 0.75)]);
+  return { blob, thumb, width: canvas.width, height: canvas.height };
 }

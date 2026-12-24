@@ -78,6 +78,7 @@
 | GET /api/manifest?join= | なし | ホーム画面用の設定。招待コードを開始 URL に入れ、追加したアプリでコードが入った状態にする |
 | GET /api/admin/devices, PATCH（trusted）, DELETE /api/admin/devices/:id | 管理者 | 撮影者の端末・信頼済み（承認なしで投稿）・無効化 |
 | GET /api/review/photos?view=pending\|stock\|auto\|rejected | 承認者 | 承認待ち / ストック（自動では出ない）/ 自動投稿の候補 / ボツ |
+| PUT /api/review/photos/:id/caption | 承認者 | 通常投稿のキャプションを直す（投稿前のみ。2200 字・ハッシュタグ 30 個まで） |
 | POST /api/review/stock | 承認者 | 承認済み・未投稿の写真に post（今すぐ）/ auto（自動投稿へ）/ unauto / discard（ボツ） |
 | GET/POST /api/admin/library, DELETE /api/admin/library/:id | 管理者 | 自動投稿用の写真（告知画像など）。scheduledAt があれば日時指定、なければ自動投稿の候補（鮮度制限なし） |
 | GET /api/admin/settings, PUT /api/admin/settings | 管理者（変更はログインから 24 時間以内） | 承認の有無・自動投稿の時刻（日本時間）・曜日・鮮度・遅延の閾値 |
@@ -164,3 +165,10 @@ Discord Webhook（`DISCORD_WEBHOOK_URL`）。未設定ならログに出す。�
 ## 自動投稿に出る写真のルール
 - 自動投稿（autopick）は `photos.auto_post = 1` の写真だけを使う。人が「自動投稿へ」を選んだもの、または管理者が日時なしで登録したもの。
 - 撮影者の「ストックに保存」、承認しただけの写真、ボツ（rejected）は自動では出ない。信頼済みの撮影者でも同じ。
+
+## 文字入れと通常投稿
+- Instagram の API ではストーリーズにスタンプや文字を付けられないため、文字は端末で画像に描き込んでから送る（`has_text = 1`）。
+- 通常投稿（フィード）は 4:5（1080×1350）。キャプションは `photos.caption`。投稿キューは `posts.target = 'feed'`。
+- 通常投稿と文字入りの写真は、信頼済みの撮影者でも必ず承認を通す（ずっと残る・文言の誤りを防ぐ）。
+- 通常投稿は自動投稿（autopick）の候補にしない。出すときは承認または「今すぐ投稿」で人が選ぶ。
+- サーバーは縦横比を確認する（ストーリー 9:16、通常投稿 4:5。誤差 2% まで）。

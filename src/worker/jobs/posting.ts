@@ -8,6 +8,7 @@ import { audit } from "../lib/audit";
 import { loadAccount, updateToken } from "../instagram/account";
 import {
   createStoryContainer,
+  createFeedContainer,
   getContainerStatus,
   IgApiError,
   publishContainer,
@@ -83,7 +84,12 @@ async function processOne(env: Env, db: DB, post: Post, igUserId: string, token:
     let containerId = post.containerId;
     if (post.status === "queued" || !containerId) {
       const imageUrl = await signedMediaUrl(env, post.photoId, now);
-      containerId = await createStoryContainer(env, igUserId, token, imageUrl);
+      if (post.target === "feed") {
+        const photo = await db.select({ caption: schema.photos.caption }).from(schema.photos).where(eq(schema.photos.id, post.photoId)).get();
+        containerId = await createFeedContainer(env, igUserId, token, imageUrl, photo?.caption ?? "");
+      } else {
+        containerId = await createStoryContainer(env, igUserId, token, imageUrl);
+      }
       await db
         .update(schema.posts)
         .set({ status: "container_created", containerId, attempts: post.attempts + 1 })
@@ -171,6 +177,7 @@ export async function runAutopick(env: Env, db: DB, now = Date.now()) {
           eq(schema.photos.status, "approved"),
           // 人が「自動投稿に入れる」を選んだ写真だけ。ボツやストックのままの写真は出さない
           eq(schema.photos.autoPost, true),
+          eq(schema.photos.format, "story"), // 通常投稿は人が選んだときだけ
           isNull(schema.photos.deletedAt),
           // 管理者が登録した写真は古くなっても使う
           or(eq(schema.photos.source, "library"), gte(schema.photos.takenAt, now - settings.freshnessDays * DAY)),

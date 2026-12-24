@@ -1,7 +1,7 @@
 // ホーム画面のアプリ用 Service Worker。
 // 電波がない場所でもアプリを開けるよう、画面（HTML・JS・CSS・アイコン）だけを保存する。
 // API（写真の送信・承認など）は保存せず、常にサーバーに問い合わせる。
-const CACHE = "app-shell-v3";
+const CACHE = "app-shell-v4";
 
 self.addEventListener("install", (event) => {
   event.waitUntil(caches.open(CACHE).then((c) => c.addAll(["/", "/apple-touch-icon.png", "/icon-192.png"])));

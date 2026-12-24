@@ -11,6 +11,9 @@ export type QueueItem = {
   thumb: ArrayBuffer;
   takenAt: number;
   instant: boolean;
+  format?: "story" | "feed"; // 古い送信待ちにはない（ストーリー扱い）
+  caption?: string;
+  hasText?: boolean;
   createdAt: number;
   attempts: number;
   lastError?: string;
@@ -49,13 +52,20 @@ async function count() {
   return (await entries(store)).length;
 }
 
-export async function enqueue(blob: Blob, thumb: Blob, takenAt: number, instant: boolean) {
+export async function enqueue(
+  blob: Blob,
+  thumb: Blob,
+  takenAt: number,
+  instant: boolean,
+  extra: { format?: "story" | "feed"; caption?: string; hasText?: boolean } = {},
+) {
   const item: QueueItem = {
     id: crypto.randomUUID(),
     data: await blob.arrayBuffer(),
     thumb: await thumb.arrayBuffer(),
     takenAt,
     instant,
+    ...extra,
     createdAt: Date.now(),
     attempts: 0,
   };
@@ -83,6 +93,9 @@ export async function flush(): Promise<void> {
       form.append("thumb", new Blob([item.thumb], { type: "image/jpeg" }), "thumb.jpg");
       form.append("takenAt", String(item.takenAt));
       form.append("instant", item.instant ? "1" : "0");
+      form.append("format", item.format ?? "story");
+      if (item.caption) form.append("caption", item.caption);
+      if (item.hasText) form.append("hasText", "1");
       let res: Response;
       try {
         res = await fetch("/api/photos", {

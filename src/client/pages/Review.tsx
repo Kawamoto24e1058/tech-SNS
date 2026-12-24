@@ -11,6 +11,9 @@ type Photo = {
   status: "pending" | "approved" | "rejected";
   instantRequested: boolean;
   autoPost: boolean;
+  format: "story" | "feed";
+  caption: string | null;
+  hasText: boolean;
   deviceName: string;
   reviewedAt: number | null;
   reviewerName: string | null;
@@ -141,13 +144,23 @@ export function Review({ user }: { user: User }) {
         </div>
         <div className="viewer-meta">
           {current.deviceName}・{formatTime(current.takenAt)}
+          {current.format === "feed" && <span className="badge">通常投稿</span>}
+          {current.hasText && <span className="badge">文字入り</span>}
           {current.instantRequested && current.status === "pending" && <span className="badge accent">すぐ投稿</span>}
           {view === "rejected" && current.reviewerName && <div>{current.reviewerName} さんがボツに</div>}
         </div>
         {error && <p className="error" role="alert" style={{ padding: "0 16px" }}>{error}</p>}
+        {current.format === "feed" && (
+          <CaptionEditor
+            key={current.id}
+            photo={current}
+            editable={view !== "rejected"}
+            onSaved={(caption) => setPhotos((ps) => ps.map((p) => (p.id === current.id ? { ...p, caption } : p)))}
+          />
+        )}
         {actions.length > 0 && (
           <div className="viewer-actions">
-            {actions.map((a) => (
+            {actions.filter((a) => !(a.action === "auto" && current.format === "feed")).map((a) => (
               <button key={a.action} type="button" className={a.primary ? "" : "secondary"} disabled={busy} onClick={() => actOne(a.action)}>
                 {a.label}
               </button>
@@ -203,7 +216,12 @@ export function Review({ user }: { user: User }) {
                 <span className="sr-only">選択</span>
               </label>
             )}
-            {p.instantRequested && p.status === "pending" && <span className="badge accent tile-badge">すぐ投稿</span>}
+            {(p.instantRequested && p.status === "pending") || p.format === "feed" ? (
+              <span className="tile-badges">
+                {p.format === "feed" && <span className="badge">投稿</span>}
+                {p.instantRequested && p.status === "pending" && <span className="badge accent">すぐ投稿</span>}
+              </span>
+            ) : null}
             <span className="tile-meta">{p.deviceName}・{formatTime(p.takenAt)}</span>
           </div>
         ))}
@@ -225,5 +243,37 @@ export function Review({ user }: { user: User }) {
         </div>
       )}
     </Shell>
+  );
+}
+
+/** 通常投稿のキャプション（承認する人が直せる） */
+function CaptionEditor({ photo, editable, onSaved }: { photo: Photo; editable: boolean; onSaved: (c: string) => void }) {
+  const [value, setValue] = useState(photo.caption ?? "");
+  const [state, setState] = useState<"" | "saving" | "saved">("");
+  const [error, setError] = useState("");
+  const dirty = value.trim() !== (photo.caption ?? "");
+  async function save() {
+    setState("saving");
+    setError("");
+    try {
+      const r = await api<{ caption: string }>(`/review/photos/${photo.id}/caption`, { method: "PUT", body: { caption: value } });
+      onSaved(r.caption);
+      setState("saved");
+    } catch (e) {
+      setError(e instanceof ApiError ? e.message : "保存できませんでした");
+      setState("");
+    }
+  }
+  if (!editable) return photo.caption ? <p className="viewer-meta" style={{ whiteSpace: "pre-wrap" }}>{photo.caption}</p> : null;
+  return (
+    <div className="viewer-caption">
+      <textarea rows={3} maxLength={2200} value={value} placeholder="キャプション（空のままでも投稿できます）" onChange={(e) => { setValue(e.target.value); setState(""); }} />
+      <div className="row spread">
+        <span className="small" style={{ color: "#fffa" }}>{error || (state === "saved" ? "保存しました" : "承認する前に直せます")}</span>
+        <button type="button" className="link" style={{ color: "#fff" }} disabled={!dirty || state === "saving"} onClick={save}>
+          {state === "saving" ? "保存中…" : "キャプションを保存"}
+        </button>
+      </div>
+    </div>
   );
 }

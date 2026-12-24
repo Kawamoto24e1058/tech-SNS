@@ -1,12 +1,15 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api, type Device, type Rules } from "../lib/api";
-import { composeStory, STORY_H, STORY_W, type ComposedImage } from "../lib/image";
+import { composeImage, SIZE, type ComposedImage, type Format } from "../lib/image";
+import { PhotoEditor, type EditorResult } from "../components/PhotoEditor";
 import { navigate } from "../lib/router";
 import { enqueue, subscribe, type QueueState } from "../lib/uploadQueue";
 import { IconFlip, IconImages } from "../components/Icons";
 
 // original: 端末に保存するための元画像（ライブカメラで撮った写真は写真アプリに残らないため）
-type Shot = { image: ComposedImage; url: string; takenAt: number; original: Blob; canSave: boolean };
+type Shot = { image: ComposedImage; takenAt: number; format: Format; canSave: boolean };
+
+const FORMAT_KEY = "camera-format";
 
 const GUIDE_KEY = "camera-guide-seen";
 
@@ -26,7 +29,7 @@ function ruleText(rules: Rules | null) {
 type CameraState = "starting" | "live" | "unavailable";
 
 /** アプリの中で動くカメラ（getUserMedia）。使えない端末では標準カメラに切り替える */
-function useLiveCamera(active: boolean) {
+function useLiveCamera(active: boolean, format: Format) {
   const videoRef = useRef<HTMLVideoElement>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const [state, setState] = useState<CameraState>("starting");
@@ -87,7 +90,7 @@ function useLiveCamera(active: boolean) {
     const v = videoRef.current!;
     const vw = v.videoWidth;
     const vh = v.videoHeight;
-    const ratio = STORY_W / STORY_H;
+    const ratio = SIZE[format].w / SIZE[format].h;
     const sw = vw / vh > ratio ? vh * ratio : vw;
     const sh = vw / vh > ratio ? vh : vw / ratio;
     const canvas = document.createElement("canvas");
@@ -112,7 +115,6 @@ export function Camera({ device, rules: initialRules, onRevoked }: { device: Dev
   const libraryRef = useRef<HTMLInputElement>(null);
   const [shot, setShot] = useState<Shot | null>(null);
   const [busy, setBusy] = useState(false);
-  const [saved, setSaved] = useState(false);
   const [error, setError] = useState("");
   const [queue, setQueue] = useState<QueueState | null>(null);
   const [online, setOnline] = useState(navigator.onLine);
@@ -120,7 +122,12 @@ export function Camera({ device, rules: initialRules, onRevoked }: { device: Dev
   const [menu, setMenu] = useState(false);
   const [rules, setRules] = useState<Rules | null>(initialRules);
   const [guide, setGuide] = useState<"first" | "help" | null>(() => (localStorage.getItem(GUIDE_KEY) !== "1" ? "first" : null));
-  const cam = useLiveCamera(!shot && !guide && !menu);
+  const [format, setFormatState] = useState<Format>(() => (localStorage.getItem(FORMAT_KEY) === "feed" ? "feed" : "story"));
+  const setFormat = (f: Format) => {
+    localStorage.setItem(FORMAT_KEY, f);
+    setFormatState(f);
+  };
+  const cam = useLiveCamera(!shot && !guide && !menu, format);
 
   // 参加した直後や、管理者が「信頼」を変えたときに備えて、開くたびに投稿ルールを読み直す
   useEffect(() => {
@@ -142,16 +149,14 @@ export function Camera({ device, rules: initialRules, onRevoked }: { device: Dev
       window.removeEventListener("offline", off);
     };
   }, []);
-  useEffect(() => () => { if (shot) URL.revokeObjectURL(shot.url); }, [shot]);
 
   async function load(blob: Blob | undefined, takenAt: number, canSave: boolean) {
     if (!blob) return;
     setError("");
     setBusy(true);
-    setSaved(false);
     try {
-      const image = await composeStory(blob);
-      setShot({ image, url: URL.createObjectURL(image.blob), takenAt, original: blob, canSave });
+      const image = await composeImage(blob, format);
+      setShot({ image, takenAt, format, canSave });
     } catch {
       setError("写真を読み込めませんでした。もう一度撮影してください");
     } finally {
@@ -170,33 +175,12 @@ export function Camera({ device, rules: initialRules, onRevoked }: { device: Dev
     }
   }
 
-  /** 元の写真を写真アプリに保存する（共有メニューの「画像を保存」） */
-  async function saveOriginal() {
+  async function send(r: EditorResult, post: boolean) {
     if (!shot) return;
-    const file = new File([shot.original], `photo-${shot.takenAt}.jpg`, { type: "image/jpeg" });
-    const nav = navigator as Navigator & { canShare?: (d: ShareData) => boolean };
-    try {
-      if (nav.canShare?.({ files: [file] })) {
-        await navigator.share({ files: [file] });
-        setSaved(true);
-        return;
-      }
-    } catch (e) {
-      if (e instanceof DOMException && e.name === "AbortError") return;
-    }
-    const a = document.createElement("a");
-    a.href = URL.createObjectURL(file);
-    a.download = file.name;
-    a.click();
-    setTimeout(() => URL.revokeObjectURL(a.href), 10_000);
-    setSaved(true);
-  }
-
-  async function send(post: boolean) {
-    if (!shot) return;
-    await enqueue(shot.image.blob, shot.image.thumb, shot.takenAt, post);
+    await enqueue(r.image.blob, r.image.thumb, shot.takenAt, post, { format: shot.format, caption: r.caption, hasText: r.hasText });
+    const reviewed = shot.format === "feed" || r.hasText || text.approval;
     setShot(null);
-    setFlash(post ? text.posted : text.kept);
+    setFlash(!post ? text.kept : reviewed ? "送りました。承認されたら投稿されます" : "投稿しました");
     setTimeout(() => setFlash(""), 3500);
   }
 
@@ -223,32 +207,20 @@ export function Camera({ device, rules: initialRules, onRevoked }: { device: Dev
     </>
   );
 
-  // ---- 撮った写真の確認 ----
+  // ---- 撮った写真の確認・文字入れ ----
   if (shot) {
+    const feed = shot.format === "feed";
     return (
-      <main className="cam">
-        <div className="cam-frame">
-          <img className="cam-media" src={shot.url} alt="撮影した写真（ストーリーズでの見え方）" />
-        </div>
-        <div className="cam-sheet">
-          <button type="button" className="two-line" onClick={() => send(true)}>
-            ストーリーに投稿
-            <span className="btn-sub">{text.post}</span>
-          </button>
-          <button type="button" className="secondary two-line cam-secondary" onClick={() => send(false)}>
-            ストックに保存
-            <span className="btn-sub">{text.keep}</span>
-          </button>
-          <div className="row spread">
-            <button type="button" className="link cam-link" onClick={() => setShot(null)}>‹ 撮り直す</button>
-            {shot.canSave && (
-              <button type="button" className="link cam-link" onClick={saveOriginal}>
-                {saved ? "保存しました" : "端末にも保存"}
-              </button>
-            )}
-          </div>
-        </div>
-      </main>
+      <PhotoEditor
+        base={shot.image}
+        format={shot.format}
+        postLabel={feed ? "投稿を送る" : "ストーリーに投稿"}
+        postSub={feed ? "承認されたら、通常の投稿として出ます" : text.post}
+        keepSub={text.keep}
+        canSave={shot.canSave}
+        onBack={() => setShot(null)}
+        onSend={send}
+      />
     );
   }
 
@@ -277,7 +249,7 @@ export function Camera({ device, rules: initialRules, onRevoked }: { device: Dev
         <button type="button" className="cam-pill" onClick={() => setMenu(true)} aria-label="メニュー">メニュー</button>
       </div>
       <div className="cam-frame">
-        <video ref={cam.videoRef} className={`cam-media${cam.facing === "user" ? " mirrored" : ""}`} playsInline muted autoPlay style={{ visibility: cam.state === "live" ? "visible" : "hidden" }} />
+        <video ref={cam.videoRef} className={`cam-media${cam.facing === "user" ? " mirrored" : ""}${format === "feed" ? " is-feed" : ""}`} playsInline muted autoPlay style={{ visibility: cam.state === "live" ? "visible" : "hidden" }} />
         {cam.state === "starting" && <p className="cam-msg">カメラを準備しています…</p>}
         {cam.state === "unavailable" && (
           <p className="cam-msg">
@@ -301,6 +273,13 @@ export function Camera({ device, rules: initialRules, onRevoked }: { device: Dev
           <IconFlip />
         </button>
       </div>
+      <div className="mode-switch" role="tablist" aria-label="投稿の種類">
+        {(["story", "feed"] as const).map((f) => (
+          <button key={f} type="button" role="tab" aria-selected={format === f} className={format === f ? "is-on" : ""} onClick={() => setFormat(f)}>
+            {f === "story" ? "ストーリー" : "投稿"}
+          </button>
+        ))}
+      </div>
       {hiddenInputs}
     </main>
   );
@@ -320,7 +299,11 @@ function Guide({ rules, first, onClose }: { rules: Rules | null; first: boolean;
         </li>
         <li>
           <strong>「ストーリーに投稿」を押す</strong>
-          <span>{text.post}。電波がなくても、つながったら自動で送ります。</span>
+          <span>{text.post}。右上の「Aa 文字」で文字も入れられます（文字入りは承認されてから出ます）。</span>
+        </li>
+        <li>
+          <strong>通常の投稿は、下の「投稿」に切り替え</strong>
+          <span>4:5 の写真になり、キャプションを書けます。ずっと残るので、承認されてから出ます。</span>
         </li>
         <li>
           <strong>迷ったら「ストックに保存」</strong>

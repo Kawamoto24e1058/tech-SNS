@@ -97,6 +97,12 @@ export const photos = sqliteTable(
     source: text("source", { enum: ["device", "library"] }).notNull().default("device"),
     /** 自動投稿に使ってよいと、承認者・管理者が選んだか（選ばれていないストックは自動では出ない） */
     autoPost: integer("auto_post", { mode: "boolean" }).notNull().default(false),
+    /** story: 9:16 のストーリーズ用 / feed: 4:5 の通常投稿用 */
+    format: text("format", { enum: ["story", "feed"] }).notNull().default("story"),
+    /** 通常投稿のキャプション（承認者が直せる） */
+    caption: text("caption"),
+    /** 画像に文字が描き込まれているか（文字入りは信頼済みの人でも承認が必要） */
+    hasText: integer("has_text", { mode: "boolean" }).notNull().default(false),
     uploadedBy: text("uploaded_by").references(() => users.id),
     reviewedBy: text("reviewed_by").references(() => users.id),
     reviewedAt: integer("reviewed_at"),
@@ -112,7 +118,7 @@ export const posts = sqliteTable(
     id: text("id").primaryKey(),
     photoId: text("photo_id").notNull().references(() => photos.id),
     kind: text("kind", { enum: ["instant", "autopick", "scheduled"] }).notNull(), // scheduled: 管理者が日時を指定
-    target: text("target", { enum: ["story"] }).notNull().default("story"), // フィードは運用開始後
+    target: text("target", { enum: ["story", "feed"] }).notNull().default("story"),
     status: text("status", {
       enum: ["queued", "container_created", "published", "failed", "needs_review"],
     }).notNull(),

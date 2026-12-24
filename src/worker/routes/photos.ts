@@ -13,6 +13,7 @@ import { processPostQueue } from "../jobs/posting";
 
 const MAX_BYTES = 8 * 1024 * 1024; // Instagram の上限
 const MAX_THUMB_BYTES = 200 * 1024;
+export const MAX_CAPTION = 2200; // Instagram のキャプションの上限
 const DAILY_LIMIT_PER_DEVICE = 300; // 招待リンク流出時の大量送信を抑える
 
 /** 一覧表示用の縮小版は本体の隣に置く */
@@ -77,11 +78,27 @@ photoRoutes.post("/", requireDevice, async (c) => {
       ? takenRaw
       : now;
   const instant = form.get("instant") === "1";
+  const format = form.get("format") === "feed" ? "feed" : "story";
+  const hasText = form.get("hasText") === "1";
+  const captionRaw = form.get("caption");
+  const caption = typeof captionRaw === "string" ? captionRaw.trim().slice(0, MAX_CAPTION) : "";
+  // 縦横比を確認（ストーリーは 9:16、通常投稿は 4:5）
+  const ratio = jpeg.width / jpeg.height;
+  if (format === "story" ? Math.abs(ratio - 9 / 16) > 0.02 : Math.abs(ratio - 4 / 5) > 0.02) {
+    return err(c, 400, "invalid_size", "画像の縦横比が正しくありません");
+  }
+  if ((caption.match(/#[^\s#]+/g)?.length ?? 0) > 30) {
+    return err(c, 400, "too_many_hashtags", "ハッシュタグは 30 個までです");
+  }
 
-  // 信頼済みの撮影者・承認なしの団体なら、承認を待たずに投稿できる
+  // 信頼済みの撮影者・承認なしの団体なら、承認を待たずに投稿できる。
+  // ただし、ずっと残る通常投稿と、文字を描き込んだ写真は、いつでも承認を通す
   const settings = await getSettings(db);
-  const status = settings.approvalRequired && !device.trusted ? "pending" : "approved";
-  const result = await savePhoto(c.env, db, { jpeg, thumb, deviceId: device.id, takenAt, status, instant, source: "device" });
+  const needsReview = format === "feed" || hasText || (settings.approvalRequired && !device.trusted);
+  const status = needsReview ? "pending" : "approved";
+  const result = await savePhoto(c.env, db, {
+    jpeg, thumb, deviceId: device.id, takenAt, status, instant, source: "device", format, hasText, caption: caption || null,
+  });
   if (result.duplicate) return c.json(result);
 
   if (status === "approved" && instant) {
@@ -114,6 +131,9 @@ export async function savePhoto(
     source: "device" | "library";
     uploadedBy?: string;
     autoPost?: boolean;
+    format?: "story" | "feed";
+    hasText?: boolean;
+    caption?: string | null;
   },
 ): Promise<{ photo: { id: string; status: string }; duplicate: boolean }> {
   const sha256 = await sha256HexBytes(p.jpeg.bytes);
@@ -146,6 +166,9 @@ export async function savePhoto(
       source: p.source,
       uploadedBy: p.uploadedBy ?? null,
       autoPost: p.autoPost ?? false,
+      format: p.format ?? "story",
+      hasText: p.hasText ?? false,
+      caption: p.caption ?? null,
       ...(p.status === "approved" && { reviewedAt: now, reviewedBy: p.uploadedBy ?? null }),
     })
     .onConflictDoNothing({ target: schema.photos.sha256 })

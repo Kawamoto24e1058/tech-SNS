@@ -123,6 +123,15 @@ export async function createStoryContainer(env: Env, igUserId: string, token: st
   return r.id;
 }
 
+/** 通常投稿（フィード）の写真 1 枚 */
+export async function createFeedContainer(env: Env, igUserId: string, token: string, imageUrl: string, caption: string) {
+  const r = await call<{ id: string }>(
+    `${graphBase(env)}/${igUserId}/media`,
+    form({ image_url: imageUrl, caption, access_token: token }),
+  );
+  return r.id;
+}
+
 export type ContainerStatus = "FINISHED" | "IN_PROGRESS" | "ERROR" | "EXPIRED" | "PUBLISHED";
 
 export async function getContainerStatus(env: Env, containerId: string, token: string) {

@@ -86,6 +86,7 @@ instagramRoutes.get("/posts", async (c) => {
       id: schema.posts.id,
       photoId: schema.posts.photoId,
       kind: schema.posts.kind,
+      target: schema.posts.target,
       status: schema.posts.status,
       scheduledAt: schema.posts.scheduledAt,
       publishedAt: schema.posts.publishedAt,

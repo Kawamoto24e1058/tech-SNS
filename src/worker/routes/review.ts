@@ -6,7 +6,7 @@ import { requireUser } from "../auth/session";
 import { err, readJson } from "../lib/http";
 import { audit } from "../lib/audit";
 import { enqueueInstantPost } from "../lib/posts";
-import { thumbKey } from "./photos";
+import { MAX_CAPTION, thumbKey } from "./photos";
 import { processPostQueue } from "../jobs/posting";
 
 const PAGE_SIZE = 60;
@@ -40,6 +40,9 @@ reviewRoutes.get("/photos", async (c) => {
       status: schema.photos.status,
       instantRequested: schema.photos.instantRequested,
       autoPost: schema.photos.autoPost,
+      format: schema.photos.format,
+      caption: schema.photos.caption,
+      hasText: schema.photos.hasText,
       deviceName: schema.devices.name,
       reviewedAt: schema.photos.reviewedAt,
       reviewerName: schema.users.name,
@@ -143,6 +146,14 @@ reviewRoutes.post("/stock", async (c) => {
     updated = await db.select({ id: schema.photos.id }).from(schema.photos).where(target).all();
     for (const p of updated) await enqueueInstantPost(db, p.id);
     if (updated.length) c.executionCtx.waitUntil(processPostQueue(c.env, db).catch((e) => console.error("[post]", e)));
+  } else if (action === "auto") {
+    // 通常投稿の写真は自動投稿に入れない（ずっと残るので、出すときは人が選ぶ）
+    updated = await db
+      .update(schema.photos)
+      .set({ autoPost: true })
+      .where(and(target, eq(schema.photos.format, "story")))
+      .returning({ id: schema.photos.id })
+      .all();
   } else {
     const set =
       action === "discard"
@@ -153,4 +164,23 @@ reviewRoutes.post("/stock", async (c) => {
   const updatedIds = updated.map((p) => p.id);
   if (updatedIds.length) await audit(db, user.id, `photo.${action}`, null, { ids: updatedIds });
   return c.json({ updated: updatedIds, skipped: ids.filter((id) => !updatedIds.includes(id)) });
+});
+
+/** 通常投稿のキャプションを直す（投稿前のみ） */
+reviewRoutes.put("/photos/:id/caption", async (c) => {
+  const db = c.var.db;
+  const body = await readJson(c);
+  if (typeof body.caption !== "string") return err(c, 400, "invalid", "キャプションが正しくありません");
+  const caption = body.caption.trim().slice(0, MAX_CAPTION);
+  if ((caption.match(/#[^\s#]+/g)?.length ?? 0) > 30) return err(c, 400, "too_many_hashtags", "ハッシュタグは 30 個までです");
+  const notPosted = notExists(db.select({ x: sql`1` }).from(schema.posts).where(eq(schema.posts.photoId, schema.photos.id)));
+  const updated = await db
+    .update(schema.photos)
+    .set({ caption: caption || null })
+    .where(and(eq(schema.photos.id, c.req.param("id")), eq(schema.photos.format, "feed"), isNull(schema.photos.deletedAt), notPosted))
+    .returning({ id: schema.photos.id })
+    .get();
+  if (!updated) return err(c, 404, "not_found", "投稿前の通常投稿の写真が見つかりません");
+  await audit(db, c.var.user!.id, "photo.caption", updated.id);
+  return c.json({ ok: true, caption });
 });
