@@ -19,7 +19,7 @@ export const requireDevice: MiddlewareHandler<AppEnv> = async (c, next) => {
 
   const db = c.var.db;
   const device = await db
-    .select({ id: schema.devices.id, name: schema.devices.name, lastSeenAt: schema.devices.lastSeenAt })
+    .select({ id: schema.devices.id, name: schema.devices.name, trusted: schema.devices.trusted, lastSeenAt: schema.devices.lastSeenAt })
     .from(schema.devices)
     .where(and(eq(schema.devices.tokenHash, await sha256Hex(token)), isNull(schema.devices.revokedAt)))
     .get();
@@ -29,13 +29,12 @@ export const requireDevice: MiddlewareHandler<AppEnv> = async (c, next) => {
   if (!device.lastSeenAt || now - device.lastSeenAt > 60 * 60 * 1000) {
     await db.update(schema.devices).set({ lastSeenAt: now }).where(eq(schema.devices.id, device.id));
   }
-  c.set("device", { id: device.id, name: device.name });
+  c.set("device", { id: device.id, name: device.name, trusted: device.trusted });
   await next();
 };
 
 export const deviceRoutes = new Hono<AppEnv>();
 
-/** 招待コードで参加し、端末の鍵を受け取る。鍵はこの応答でしか返さない */
 const JOIN_PER_IP_PER_HOUR = 5;
 
 /** 参加のしかた（招待なしで参加できるか）。参加画面の表示に使う */
@@ -119,7 +118,12 @@ deviceRoutes.get("/me", requireDevice, async (c) => {
     times = [];
   }
   return c.json({
-    device: c.var.device,
-    rules: { approvalRequired: s.approvalRequired, autopickEnabled: s.autopickEnabled, autopickTimes: times },
+    device: { id: c.var.device!.id, name: c.var.device!.name },
+    rules: {
+      // この端末の写真に承認が要るか（信頼済みなら不要）
+      approvalRequired: s.approvalRequired && !c.var.device!.trusted,
+      autopickEnabled: s.autopickEnabled,
+      autopickTimes: times,
+    },
   });
 });

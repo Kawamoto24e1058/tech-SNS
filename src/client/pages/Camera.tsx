@@ -1,55 +1,131 @@
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { api, type Device, type Rules } from "../lib/api";
-import { composeStory, type ComposedImage } from "../lib/image";
+import { composeStory, STORY_H, STORY_W, type ComposedImage } from "../lib/image";
+import { navigate } from "../lib/router";
 import { enqueue, subscribe, type QueueState } from "../lib/uploadQueue";
 
-// fromCamera: アプリから呼んだカメラで撮った写真。写真アプリに残らないため「端末に保存」を出す
-type Shot = { image: ComposedImage; url: string; takenAt: number; original: File; fromCamera: boolean };
+// original: 端末に保存するための元画像（ライブカメラで撮った写真は写真アプリに残らないため）
+type Shot = { image: ComposedImage; url: string; takenAt: number; original: Blob; canSave: boolean };
 
 const GUIDE_KEY = "camera-guide-seen";
 
 /** 投稿ルールを、撮る人向けの一文にする */
-function ruleText(rules: Rules | null): { send: string; instant: string; after: string } {
+function ruleText(rules: Rules | null) {
   const times = rules?.autopickEnabled && rules.autopickTimes.length ? `${rules.autopickTimes.join("・")} ごろ` : "";
-  if (!rules) return { send: "", instant: "", after: "送りました" };
-  if (rules.approvalRequired) {
-    return {
-      send: times ? `承認されたら、${times}に投稿` : "承認されたら、管理者が決めたタイミングで投稿",
-      instant: "承認されたら、すぐに投稿",
-      after: "送りました。承認されると投稿されます",
-    };
-  }
+  const approval = rules?.approvalRequired ?? true;
   return {
-    send: times ? `${times}に投稿` : "管理者が決めたタイミングで投稿",
-    instant: "すぐに投稿",
-    after: "送りました",
+    approval,
+    post: approval ? "承認されたら、すぐストーリーに出ます" : "すぐストーリーに出ます",
+    keep: times ? `自動投稿（${times}）で使われます` : "管理者があとで使います",
+    posted: approval ? "送りました。承認されたらストーリーに出ます" : "投稿しました",
+    kept: "ためておきました",
   };
 }
 
+type CameraState = "starting" | "live" | "unavailable";
+
+/** アプリの中で動くカメラ（getUserMedia）。使えない端末では標準カメラに切り替える */
+function useLiveCamera(active: boolean) {
+  const videoRef = useRef<HTMLVideoElement>(null);
+  const streamRef = useRef<MediaStream | null>(null);
+  const [state, setState] = useState<CameraState>("starting");
+  const [facing, setFacing] = useState<"environment" | "user">("environment");
+  const [resume, setResume] = useState(0);
+
+  const stop = useCallback(() => {
+    streamRef.current?.getTracks().forEach((t) => t.stop());
+    streamRef.current = null;
+  }, []);
+
+  useEffect(() => {
+    if (!active) return stop();
+    if (!navigator.mediaDevices?.getUserMedia) {
+      setState("unavailable");
+      return;
+    }
+    let cancelled = false;
+    setState("starting");
+    navigator.mediaDevices
+      .getUserMedia({
+        audio: false,
+        video: { facingMode: { ideal: facing }, width: { ideal: 1920 }, height: { ideal: 1920 } },
+      })
+      .then(async (stream) => {
+        if (cancelled) return stream.getTracks().forEach((t) => t.stop());
+        stop();
+        streamRef.current = stream;
+        const v = videoRef.current;
+        if (v) {
+          v.srcObject = stream;
+          await v.play().catch(() => {});
+        }
+        setState("live");
+      })
+      .catch(() => {
+        if (!cancelled) setState("unavailable");
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [active, facing, resume, stop]);
+
+  // アプリを裏に回したらカメラを止める（電池とプライバシーのため）。戻ったら再開
+  useEffect(() => {
+    const onVis = () => {
+      if (document.hidden) stop();
+      else if (active && !streamRef.current) setResume((n) => n + 1);
+    };
+    document.addEventListener("visibilitychange", onVis);
+    return () => document.removeEventListener("visibilitychange", onVis);
+  }, [active, stop]);
+
+  useEffect(() => stop, [stop]);
+
+  /** 画面の枠（9:16）と同じ範囲を切り出して撮る */
+  async function capture(): Promise<Blob> {
+    const v = videoRef.current!;
+    const vw = v.videoWidth;
+    const vh = v.videoHeight;
+    const ratio = STORY_W / STORY_H;
+    const sw = vw / vh > ratio ? vh * ratio : vw;
+    const sh = vw / vh > ratio ? vh : vw / ratio;
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.round(sw);
+    canvas.height = Math.round(sh);
+    const ctx = canvas.getContext("2d")!;
+    if (facing === "user") {
+      // 自撮りは画面と同じ向き（鏡写し）で保存する
+      ctx.translate(canvas.width, 0);
+      ctx.scale(-1, 1);
+    }
+    ctx.drawImage(v, (vw - sw) / 2, (vh - sh) / 2, sw, sh, 0, 0, canvas.width, canvas.height);
+    return new Promise((resolve, reject) => canvas.toBlob((b) => (b ? resolve(b) : reject(new Error("capture"))), "image/jpeg", 0.92));
+  }
+
+  const flip = () => setFacing((f) => (f === "environment" ? "user" : "environment"));
+  return { videoRef, state, facing, capture, flip };
+}
+
 export function Camera({ device, rules: initialRules, onRevoked }: { device: Device; rules: Rules | null; onRevoked: () => void }) {
-  const inputRef = useRef<HTMLInputElement>(null);
+  const fileRef = useRef<HTMLInputElement>(null);
   const libraryRef = useRef<HTMLInputElement>(null);
-  const [saved, setSaved] = useState(false);
   const [shot, setShot] = useState<Shot | null>(null);
   const [busy, setBusy] = useState(false);
+  const [saved, setSaved] = useState(false);
   const [error, setError] = useState("");
   const [queue, setQueue] = useState<QueueState | null>(null);
   const [online, setOnline] = useState(navigator.onLine);
   const [flash, setFlash] = useState("");
+  const [menu, setMenu] = useState(false);
   const [rules, setRules] = useState<Rules | null>(initialRules);
-  const [guide, setGuide] = useState(() => localStorage.getItem(GUIDE_KEY) !== "1");
+  const [guide, setGuide] = useState<"first" | "help" | null>(() => (localStorage.getItem(GUIDE_KEY) !== "1" ? "first" : null));
+  const cam = useLiveCamera(!shot && !guide && !menu);
 
-  // 参加した直後は起動時に読めていないので、ここで投稿ルールを読む
+  // 参加した直後や、管理者が「信頼」を変えたときに備えて、開くたびに投稿ルールを読み直す
   useEffect(() => {
-    if (rules) return;
     api<{ rules: Rules }>("/devices/me", { device: true }).then((r) => setRules(r.rules)).catch(() => {});
-  }, [rules]);
+  }, []);
   const text = ruleText(rules);
-
-  const closeGuide = () => {
-    localStorage.setItem(GUIDE_KEY, "1");
-    setGuide(false);
-  };
 
   useEffect(() => subscribe(setQueue), []);
   useEffect(() => {
@@ -67,30 +143,36 @@ export function Camera({ device, rules: initialRules, onRevoked }: { device: Dev
   }, []);
   useEffect(() => () => { if (shot) URL.revokeObjectURL(shot.url); }, [shot]);
 
-  async function onFile(file: File | undefined, fromCamera: boolean) {
-    if (!file) return;
+  async function load(blob: Blob | undefined, takenAt: number, canSave: boolean) {
+    if (!blob) return;
     setError("");
     setBusy(true);
     setSaved(false);
     try {
-      // 写真アプリから選んだ場合はファイルの日時を撮影時刻とみなす（古すぎる日時はサーバー側で受信時刻に置き換える）
-      const takenAt = fromCamera ? Date.now() : file.lastModified || Date.now();
-      const image = await composeStory(file);
-      setShot({ image, url: URL.createObjectURL(image.blob), takenAt, original: file, fromCamera });
+      const image = await composeStory(blob);
+      setShot({ image, url: URL.createObjectURL(image.blob), takenAt, original: blob, canSave });
     } catch {
       setError("写真を読み込めませんでした。もう一度撮影してください");
     } finally {
       setBusy(false);
-      // 同じ写真を続けて選べるように
-      if (inputRef.current) inputRef.current.value = "";
+      if (fileRef.current) fileRef.current.value = "";
       if (libraryRef.current) libraryRef.current.value = "";
+    }
+  }
+
+  async function shoot() {
+    if (cam.state !== "live") return fileRef.current?.click();
+    try {
+      await load(await cam.capture(), Date.now(), true);
+    } catch {
+      setError("撮影できませんでした。もう一度お試しください");
     }
   }
 
   /** 元の写真を写真アプリに保存する（共有メニューの「画像を保存」） */
   async function saveOriginal() {
     if (!shot) return;
-    const file = shot.original;
+    const file = new File([shot.original], `photo-${shot.takenAt}.jpg`, { type: "image/jpeg" });
     const nav = navigator as Navigator & { canShare?: (d: ShareData) => boolean };
     try {
       if (nav.canShare?.({ files: [file] })) {
@@ -99,121 +181,158 @@ export function Camera({ device, rules: initialRules, onRevoked }: { device: Dev
         return;
       }
     } catch (e) {
-      if (e instanceof DOMException && e.name === "AbortError") return; // 共有メニューを閉じただけ
+      if (e instanceof DOMException && e.name === "AbortError") return;
     }
-    // 共有に対応していない端末ではダウンロードにする
     const a = document.createElement("a");
     a.href = URL.createObjectURL(file);
-    a.download = file.name || `photo-${shot.takenAt}.jpg`;
+    a.download = file.name;
     a.click();
     setTimeout(() => URL.revokeObjectURL(a.href), 10_000);
     setSaved(true);
   }
 
-  async function send(instant: boolean) {
+  async function send(post: boolean) {
     if (!shot) return;
-    await enqueue(shot.image.blob, shot.image.thumb, shot.takenAt, instant);
+    await enqueue(shot.image.blob, shot.image.thumb, shot.takenAt, post);
     setShot(null);
-    setFlash(instant ? `${text.after}（すぐ投稿で送りました）` : text.after);
-    setTimeout(() => setFlash(""), 4000);
+    setFlash(post ? text.posted : text.kept);
+    setTimeout(() => setFlash(""), 3500);
   }
 
-  if (guide) return <Guide rules={rules} onClose={closeGuide} />;
+  const closeGuide = () => {
+    localStorage.setItem(GUIDE_KEY, "1");
+    setGuide(null);
+  };
 
+  if (guide) return <Guide rules={rules} first={guide === "first"} onClose={closeGuide} />;
+
+  const hiddenInputs = (
+    <>
+      <input ref={fileRef} type="file" accept="image/*" capture="environment" hidden onChange={(e) => load(e.target.files?.[0], Date.now(), true)} />
+      <input
+        ref={libraryRef}
+        type="file"
+        accept="image/*"
+        hidden
+        onChange={(e) => {
+          const f = e.target.files?.[0];
+          load(f, f?.lastModified || Date.now(), false);
+        }}
+      />
+    </>
+  );
+
+  // ---- 撮った写真の確認 ----
   if (shot) {
     return (
-      <main className="page stack">
-        <h1 className="screen-title">この写真を送りますか？</h1>
-        <img className="story-preview" src={shot.url} alt="撮影した写真のプレビュー" />
-        <p className="muted small" style={{ margin: 0, textAlign: "center" }}>ストーリーズではこのように表示されます</p>
-        <button type="button" className="two-line" onClick={() => send(false)}>
-          送る
-          {text.send && <span className="btn-sub">{text.send}</span>}
-        </button>
-        <button type="button" className="secondary two-line" onClick={() => send(true)}>
-          すぐ投稿してほしい
-          {text.instant && <span className="btn-sub">{text.instant}</span>}
-        </button>
-        <div className="row spread">
-          <button type="button" className="link" onClick={() => setShot(null)}>撮り直す</button>
-          {shot.fromCamera && (
-            <button type="button" className="link" onClick={saveOriginal}>
-              {saved ? "端末に保存しました" : "元の写真を端末にも保存"}
-            </button>
-          )}
+      <main className="cam">
+        <div className="cam-frame">
+          <img className="cam-media" src={shot.url} alt="撮影した写真（ストーリーズでの見え方）" />
+        </div>
+        <div className="cam-sheet">
+          <button type="button" className="two-line" onClick={() => send(true)}>
+            ストーリーに投稿
+            <span className="btn-sub">{text.post}</span>
+          </button>
+          <button type="button" className="secondary two-line cam-secondary" onClick={() => send(false)}>
+            ためておく
+            <span className="btn-sub">{text.keep}</span>
+          </button>
+          <div className="row spread">
+            <button type="button" className="link cam-link" onClick={() => setShot(null)}>‹ 撮り直す</button>
+            {shot.canSave && (
+              <button type="button" className="link cam-link" onClick={saveOriginal}>
+                {saved ? "保存しました" : "端末にも保存"}
+              </button>
+            )}
+          </div>
         </div>
       </main>
     );
   }
 
+  // ---- メニュー ----
+  if (menu) {
+    return (
+      <main className="page stack">
+        <button type="button" className="back" onClick={() => setMenu(false)}>‹ カメラに戻る</button>
+        <h1 className="screen-title">メニュー</h1>
+        <p className="muted small" style={{ margin: 0 }}>{device.name} さんとして参加中</p>
+        <button type="button" className="secondary" onClick={() => { setMenu(false); libraryRef.current?.click(); }}>撮った写真から選ぶ</button>
+        <button type="button" className="secondary" onClick={() => { setMenu(false); fileRef.current?.click(); }}>iPhone のカメラで撮る</button>
+        <button type="button" className="secondary" onClick={() => { setMenu(false); setGuide("help"); }}>使い方</button>
+        <button type="button" className="secondary" onClick={() => navigate("/review")}>承認・管理（ログイン）</button>
+        <QueueStatus queue={queue} online={online} />
+        {hiddenInputs}
+      </main>
+    );
+  }
+
+  // ---- カメラ（アプリのホーム） ----
   return (
-    <main className="page stack">
-      <div className="row spread">
-        <span className="muted small">{device.name} さん</span>
-        <button type="button" className="link small" onClick={() => setGuide(true)}>使い方</button>
+    <main className="cam">
+      <div className="cam-top">
+        <span className="cam-name">{device.name}</span>
+        <button type="button" className="cam-pill" onClick={() => setMenu(true)} aria-label="メニュー">メニュー</button>
       </div>
-      <label className={`shutter${busy ? " is-busy" : ""}`}>
-        <span className="shutter-icon" aria-hidden="true">
-          <img src="/icon-192.png" alt="" width={72} height={72} />
-        </span>
-        <span>{busy ? "準備中…" : "撮影する"}</span>
-        {!busy && <span className="shutter-sub">タップするとカメラが開きます</span>}
-        <input
-          ref={inputRef}
-          type="file"
-          accept="image/*"
-          capture="environment"
-          hidden
-          disabled={busy}
-          onChange={(e) => onFile(e.target.files?.[0], true)}
-        />
-      </label>
-      <label className="pick-button">
-        撮った写真から選ぶ
-        <input
-          ref={libraryRef}
-          type="file"
-          accept="image/*"
-          hidden
-          disabled={busy}
-          onChange={(e) => onFile(e.target.files?.[0], false)}
-        />
-      </label>
-      {text.send && <p className="muted small" style={{ margin: 0, textAlign: "center" }}>送った写真は、{text.send}されます</p>}
-      {error && <p className="error" role="alert">{error}</p>}
-      {flash && <p className="notice" role="status">{flash}</p>}
-      <QueueStatus queue={queue} online={online} />
+      <div className="cam-frame">
+        <video ref={cam.videoRef} className={`cam-media${cam.facing === "user" ? " mirrored" : ""}`} playsInline muted autoPlay style={{ visibility: cam.state === "live" ? "visible" : "hidden" }} />
+        {cam.state === "starting" && <p className="cam-msg">カメラを準備しています…</p>}
+        {cam.state === "unavailable" && (
+          <p className="cam-msg">
+            この画面ではカメラを直接使えませんでした。
+            <br />
+            下のボタンで iPhone のカメラが開きます。
+          </p>
+        )}
+        {(flash || error || !online || (queue && queue.pending > 0)) && (
+          <div className="cam-toast" role="status">
+            {error || flash || (!online ? "電波なし: つながったら自動で送ります" : `送信待ち ${queue!.pending} 枚`)}
+          </div>
+        )}
+      </div>
+      <div className="cam-controls">
+        <button type="button" className="cam-round" onClick={() => libraryRef.current?.click()} aria-label="撮った写真から選ぶ">
+          写真
+        </button>
+        <button type="button" className={`cam-shutter${busy ? " is-busy" : ""}`} onClick={shoot} disabled={busy} aria-label="撮影する" />
+        <button type="button" className="cam-round" onClick={cam.flip} disabled={cam.state !== "live"} aria-label="カメラを切り替える">
+          切替
+        </button>
+      </div>
+      {hiddenInputs}
     </main>
   );
 }
 
 /** はじめて開いたとき（と「使い方」）の説明 */
-function Guide({ rules, onClose }: { rules: Rules | null; onClose: () => void }) {
-  const approval = rules?.approvalRequired ?? true;
+function Guide({ rules, first, onClose }: { rules: Rules | null; first: boolean; onClose: () => void }) {
+  const text = ruleText(rules);
   return (
     <main className="page stack">
+      {!first && <button type="button" className="back" onClick={onClose}>‹ カメラに戻る</button>}
       <h1 className="screen-title">使い方</h1>
       <ol className="guide">
         <li>
-          <strong>「撮影する」を押して撮る</strong>
-          <span>カメラが開きます。前に撮った写真を送るときは「撮った写真から選ぶ」。</span>
+          <strong>白い丸ボタンで撮る</strong>
+          <span>アプリを開くとすぐカメラです。前に撮った写真は左下の「写真」から。</span>
         </li>
         <li>
-          <strong>確認して「送る」</strong>
-          <span>ストーリーズの縦長サイズに自動で整えます。電波がなくても、つながったら自動で送ります。</span>
+          <strong>「ストーリーに投稿」を押す</strong>
+          <span>{text.post}。電波がなくても、つながったら自動で送ります。</span>
         </li>
         <li>
-          <strong>{approval ? "承認されたら投稿" : "自動で投稿"}</strong>
-          <span>
-            {approval
-              ? "承認する人が確認してから、部の Instagram ストーリーズに投稿されます。"
-              : "部の Instagram ストーリーズに投稿されます。"}
-            急ぎのときは「すぐ投稿してほしい」を選んでください。
-          </span>
+          <strong>迷ったら「ためておく」</strong>
+          <span>{text.keep}。</span>
         </li>
       </ol>
       <p className="muted small" style={{ margin: 0 }}>写った人が嫌がる写真や、個人情報が写った写真は送らないでください。</p>
-      <button type="button" onClick={onClose}>はじめる</button>
+      {first && (
+        <p className="muted small" style={{ margin: 0 }}>
+          このあと「カメラへのアクセス」を聞かれたら「許可」を押してください。
+        </p>
+      )}
+      <button type="button" onClick={onClose}>{first ? "はじめる" : "カメラに戻る"}</button>
     </main>
   );
 }

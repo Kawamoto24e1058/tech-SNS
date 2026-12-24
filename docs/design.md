@@ -76,7 +76,8 @@
 | GET/POST /api/admin/invites, DELETE /api/admin/invites/:id | 管理者 | 招待コード（既定 7 日、最大 30 日、回数上限任意） |
 | GET /api/admin/club-link, POST（作る・作り直す。24 時間以内）, DELETE（止める） | 管理者 | 部の参加リンク（期限・人数なし。コードは AES-GCM で暗号化して保存し、管理者は何度でも表示できる）。使用中は「承認あり」を外せない |
 | GET /api/manifest?join= | なし | ホーム画面用の設定。招待コードを開始 URL に入れ、追加したアプリでコードが入った状態にする |
-| GET /api/admin/devices, DELETE /api/admin/devices/:id | 管理者 | 撮影者の端末と無効化 |
+| GET /api/admin/devices, PATCH（trusted）, DELETE /api/admin/devices/:id | 管理者 | 撮影者の端末・信頼済み（承認なしで投稿）・無効化 |
+| GET/POST /api/admin/library, DELETE /api/admin/library/:id | 管理者 | 自動投稿用の写真（告知画像など）。scheduledAt があれば日時指定、なければ自動投稿の候補（鮮度制限なし） |
 | GET /api/admin/settings, PUT /api/admin/settings | 管理者（変更はログインから 24 時間以内） | 承認の有無・自動投稿の時刻（日本時間）・曜日・鮮度・遅延の閾値 |
 | POST /api/photos | 端末の鍵 | 写真の受け取り（multipart: image・thumb・takenAt・instant。8 MB まで、1 端末 1 日 300 枚まで） |
 | GET /api/review/photos?status=&before= | 承認者 | 写真の一覧（撮影時刻の新しい順に 60 枚ずつ） |

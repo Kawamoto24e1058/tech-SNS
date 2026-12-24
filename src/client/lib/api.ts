@@ -15,7 +15,8 @@ type Options = { method?: string; body?: unknown; device?: boolean };
 /** API 呼び出し。失敗時はサーバーの日本語メッセージを持つ ApiError を投げる */
 export async function api<T>(path: string, opts: Options = {}): Promise<T> {
   const headers: Record<string, string> = {};
-  if (opts.body !== undefined) headers["content-type"] = "application/json";
+  const isForm = opts.body instanceof FormData;
+  if (opts.body !== undefined && !isForm) headers["content-type"] = "application/json";
   if (opts.device) {
     const token = await getDeviceToken();
     if (token) headers.authorization = `Bearer ${token}`;
@@ -26,7 +27,7 @@ export async function api<T>(path: string, opts: Options = {}): Promise<T> {
     res = await fetch(`/api${path}`, {
       method: opts.method ?? (opts.body !== undefined ? "POST" : "GET"),
       headers,
-      body: opts.body !== undefined ? JSON.stringify(opts.body) : undefined,
+      body: isForm ? (opts.body as FormData) : opts.body !== undefined ? JSON.stringify(opts.body) : undefined,
       credentials: "same-origin",
     });
   } catch {

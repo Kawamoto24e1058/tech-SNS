@@ -5,7 +5,7 @@ type Account = { username: string; tokenExpiresAt: number; updatedAt: number } |
 type Post = {
   id: string;
   photoId: string;
-  kind: "instant" | "autopick";
+  kind: "instant" | "autopick" | "scheduled";
   status: "queued" | "container_created" | "published" | "failed" | "needs_review";
   scheduledAt: number;
   publishedAt: number | null;
@@ -139,7 +139,7 @@ export function Posts() {
             <div style={{ flex: 1 }}>
               <div>
                 <span className={`status status-${p.status}`}>{STATUS_LABEL[p.status]}</span>
-                <span className="small muted">{p.kind === "instant" ? "すぐ投稿" : "自動ピック"}</span>
+                <span className="small muted">{p.kind === "instant" ? "すぐ投稿" : p.kind === "scheduled" ? "日時指定" : "自動投稿"}</span>
               </div>
               <div className="small muted">
                 {p.status === "published" && p.publishedAt ? `${fmt(p.publishedAt)} に投稿` : `予定 ${fmt(p.scheduledAt)}`}

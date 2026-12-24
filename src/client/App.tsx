@@ -87,6 +87,10 @@ export function App() {
       return <Login search={search} onLogin={setUser} />;
     case "/join":
       return <Join search={search} onJoined={setDevice} />;
+    case "/camera":
+      // 承認者・管理者が撮影するときの入口。まだ参加していなければ参加画面へ
+      if (!state.device) return <Redirect to="/join" />;
+      return <Home device={state.device} rules={state.rules} user={state.user} onDeviceRevoked={deviceRevoked} />;
     case "/review":
       if (!state.user) return <Redirect to={`/login?next=${encodeURIComponent(path)}`} />;
       return <Review user={state.user} onLogout={logout} />;

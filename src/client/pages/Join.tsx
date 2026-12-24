@@ -48,6 +48,7 @@ function AddToHomeGuide({ code }: { code: string }) {
   if (isInAppBrowser()) {
     return (
       <main className="page stack">
+        <button type="button" className="back" onClick={() => navigate("/")}>‹ ホーム</button>
         <h1>Safari で開いてください</h1>
         <p>このアプリは Safari から使います。</p>
         <ol className="steps">
@@ -61,6 +62,7 @@ function AddToHomeGuide({ code }: { code: string }) {
 
   return (
     <main className="page stack">
+      <button type="button" className="back" onClick={() => navigate("/")}>‹ ホーム</button>
       <h1>撮影者として参加</h1>
       <p style={{ margin: 0 }}>
         まず、このアプリを<strong>ホーム画面に追加</strong>します（1 回だけ・30 秒）。
@@ -136,6 +138,7 @@ function JoinForm({
 
   return (
     <main className="page">
+      <button type="button" className="back" onClick={() => navigate("/")}>‹ ホーム</button>
       <h1>撮影者として参加</h1>
       <InstallOffer />
       <p className="muted" style={{ marginTop: 0 }}>あと少しです。名前を入れると、すぐ撮影できます。</p>

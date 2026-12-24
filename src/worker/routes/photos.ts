@@ -20,7 +20,7 @@ export const thumbKey = (r2Key: string) => r2Key.replace(/\.jpg$/, ".thumb.jpg")
 
 export const photoRoutes = new Hono<AppEnv>();
 
-async function readJpegPart(v: File | string | null, max: number) {
+export async function readJpegPart(v: File | string | null, max: number) {
   if (!v || typeof v === "string") return null;
   if (v.size === 0 || v.size > max) return null;
   try {
@@ -35,7 +35,7 @@ async function readJpegPart(v: File | string | null, max: number) {
  * 撮影者からの写真の受け取り（multipart/form-data）
  *   image: ストーリーズ用の JPEG（1080×1920）
  *   thumb: 一覧表示用の縮小 JPEG
- *   takenAt: 撮影時刻（ミリ秒）, instant: "1" ならすぐ投稿
+ *   takenAt: 撮影時刻（ミリ秒）, instant: "1" なら「投稿」（承認済みならすぐ投稿）、なければ自動投稿用にためる
  * 再送で同じ写真が届いても二重登録しない（同じハッシュなら既存の写真を返す）。
  */
 photoRoutes.post("/", requireDevice, async (c) => {
@@ -60,14 +60,6 @@ photoRoutes.post("/", requireDevice, async (c) => {
   const thumb = await readJpegPart(form.get("thumb"), MAX_THUMB_BYTES);
   if (!thumb) return err(c, 400, "invalid_thumb", "画像を読み取れませんでした");
 
-  const sha256 = await sha256HexBytes(jpeg.bytes);
-  const existing = await db
-    .select({ id: schema.photos.id, status: schema.photos.status })
-    .from(schema.photos)
-    .where(eq(schema.photos.sha256, sha256))
-    .get();
-  if (existing) return c.json({ photo: existing, duplicate: true });
-
   const now = Date.now();
   const recent = await db
     .select({ n: count() })
@@ -86,30 +78,73 @@ photoRoutes.post("/", requireDevice, async (c) => {
       : now;
   const instant = form.get("instant") === "1";
 
+  // 信頼済みの撮影者・承認なしの団体なら、承認を待たずに投稿できる
   const settings = await getSettings(db);
-  const status = settings.approvalRequired ? "pending" : "approved";
+  const status = settings.approvalRequired && !device.trusted ? "pending" : "approved";
+  const result = await savePhoto(c.env, db, { jpeg, thumb, deviceId: device.id, takenAt, status, instant, source: "device" });
+  if (result.duplicate) return c.json(result);
+
+  if (status === "approved" && instant) {
+    await enqueueInstantPost(db, result.photo.id);
+    c.executionCtx.waitUntil(processPostQueue(c.env, db).catch((e) => console.error("[post]", e)));
+  }
+  // 承認待ちの通知は応答を待たせずに送る（10 分に 1 回まで）
+  if (status === "pending") {
+    c.executionCtx.waitUntil(notifyPendingIfNeeded(c.env, db).catch((e) => console.error("[notify]", e)));
+  }
+  return c.json(result, 201);
+});
+
+type Jpeg = NonNullable<Awaited<ReturnType<typeof readJpegPart>>>;
+
+/**
+ * 写真を R2 と DB に保存する。同じ写真（同じハッシュ）がすでにあれば、それを返す。
+ * 撮影者の写真と、管理者が登録する自動投稿用の写真の両方で使う。
+ */
+export async function savePhoto(
+  env: AppEnv["Bindings"],
+  db: AppEnv["Variables"]["db"],
+  p: {
+    jpeg: Jpeg;
+    thumb: Jpeg;
+    deviceId: string;
+    takenAt: number;
+    status: "pending" | "approved";
+    instant: boolean;
+    source: "device" | "library";
+    uploadedBy?: string;
+  },
+): Promise<{ photo: { id: string; status: string }; duplicate: boolean }> {
+  const sha256 = await sha256HexBytes(p.jpeg.bytes);
+  const findExisting = () =>
+    db.select({ id: schema.photos.id, status: schema.photos.status }).from(schema.photos).where(eq(schema.photos.sha256, sha256)).get();
+  const existing = await findExisting();
+  if (existing) return { photo: existing, duplicate: true };
+
+  const now = Date.now();
   const id = crypto.randomUUID();
-  const d = new Date(takenAt);
+  const d = new Date(p.takenAt);
   const r2Key = `photos/${d.getUTCFullYear()}/${String(d.getUTCMonth() + 1).padStart(2, "0")}/${id}.jpg`;
   const meta = { httpMetadata: { contentType: "image/jpeg" } };
-
-  await Promise.all([c.env.PHOTOS.put(r2Key, jpeg.bytes, meta), c.env.PHOTOS.put(thumbKey(r2Key), thumb.bytes, meta)]);
+  await Promise.all([env.PHOTOS.put(r2Key, p.jpeg.bytes, meta), env.PHOTOS.put(thumbKey(r2Key), p.thumb.bytes, meta)]);
 
   const inserted = await db
     .insert(schema.photos)
     .values({
       id,
-      deviceId: device.id,
+      deviceId: p.deviceId,
       r2Key,
       sha256,
-      width: jpeg.width,
-      height: jpeg.height,
-      bytes: jpeg.bytes.length,
-      takenAt,
+      width: p.jpeg.width,
+      height: p.jpeg.height,
+      bytes: p.jpeg.bytes.length,
+      takenAt: p.takenAt,
       uploadedAt: now,
-      status,
-      instantRequested: instant,
-      ...(status === "approved" && { reviewedAt: now }),
+      status: p.status,
+      instantRequested: p.instant,
+      source: p.source,
+      uploadedBy: p.uploadedBy ?? null,
+      ...(p.status === "approved" && { reviewedAt: now, reviewedBy: p.uploadedBy ?? null }),
     })
     .onConflictDoNothing({ target: schema.photos.sha256 })
     .returning({ id: schema.photos.id })
@@ -117,24 +152,8 @@ photoRoutes.post("/", requireDevice, async (c) => {
 
   if (!inserted) {
     // 同時に同じ写真が届いた場合。先に登録された方を返し、こちらの R2 オブジェクトは消す
-    await c.env.PHOTOS.delete([r2Key, thumbKey(r2Key)]);
-    const winner = await db
-      .select({ id: schema.photos.id, status: schema.photos.status })
-      .from(schema.photos)
-      .where(eq(schema.photos.sha256, sha256))
-      .get();
-    return c.json({ photo: winner, duplicate: true });
+    await env.PHOTOS.delete([r2Key, thumbKey(r2Key)]);
+    return { photo: (await findExisting())!, duplicate: true };
   }
-
-  // 承認なしの団体で「すぐ投稿」なら、そのまま投稿キューに入れる（投稿処理は Cron 側で実装予定）
-  if (status === "approved" && instant) {
-    await enqueueInstantPost(db, id);
-    c.executionCtx.waitUntil(processPostQueue(c.env, db).catch((e) => console.error("[post]", e)));
-  }
-  // 承認待ちの通知は応答を待たせずに送る（10 分に 1 回まで）
-  if (status === "pending") {
-    c.executionCtx.waitUntil(notifyPendingIfNeeded(c.env, db).catch((e) => console.error("[notify]", e)));
-  }
-
-  return c.json({ photo: { id, status }, duplicate: false }, 201);
-});
+  return { photo: { id, status: p.status }, duplicate: false };
+}

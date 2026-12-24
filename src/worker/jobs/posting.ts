@@ -1,4 +1,4 @@
-import { and, asc, eq, gte, inArray, isNull, lte, notExists, sql } from "drizzle-orm";
+import { and, asc, eq, gte, inArray, isNull, lte, notExists, or, sql } from "drizzle-orm";
 import { schema, type DB } from "../db";
 import { getSettings } from "../lib/settings";
 import { getState, setState } from "../lib/state";
@@ -170,7 +170,8 @@ export async function runAutopick(env: Env, db: DB, now = Date.now()) {
         and(
           eq(schema.photos.status, "approved"),
           isNull(schema.photos.deletedAt),
-          gte(schema.photos.takenAt, now - settings.freshnessDays * DAY),
+          // 管理者が登録した写真は古くなっても使う
+          or(eq(schema.photos.source, "library"), gte(schema.photos.takenAt, now - settings.freshnessDays * DAY)),
           notExists(db.select({ x: sql`1` }).from(schema.posts).where(eq(schema.posts.photoId, schema.photos.id))),
         ),
       )

@@ -71,6 +71,8 @@ export const devices = sqliteTable("devices", {
   tokenHash: text("token_hash").notNull().unique(),
   inviteId: text("invite_id").references(() => invites.id), // 招待なしで参加したときは null
   joinIpHash: text("join_ip_hash"), // 参加の回数制限用（IP の HMAC。IP そのものは保存しない）
+  /** 信頼済み: この端末の写真は承認なしで投稿される */
+  trusted: integer("trusted", { mode: "boolean" }).notNull().default(false),
   createdAt: integer("created_at").notNull().default(now),
   lastSeenAt: integer("last_seen_at"),
   revokedAt: integer("revoked_at"),
@@ -91,6 +93,9 @@ export const photos = sqliteTable(
     uploadedAt: integer("uploaded_at").notNull().default(now),
     status: text("status", { enum: ["pending", "approved", "rejected"] }).notNull(),
     instantRequested: integer("instant_requested", { mode: "boolean" }).notNull().default(false), // 撮影者が「すぐ投稿」を選んだか
+    // device: 撮影者が撮った写真 / library: 管理者が自動投稿用に登録した写真（告知画像など。鮮度の制限なし）
+    source: text("source", { enum: ["device", "library"] }).notNull().default("device"),
+    uploadedBy: text("uploaded_by").references(() => users.id),
     reviewedBy: text("reviewed_by").references(() => users.id),
     reviewedAt: integer("reviewed_at"),
     deletedAt: integer("deleted_at"), // 削除依頼・保存期間切れ
@@ -104,7 +109,7 @@ export const posts = sqliteTable(
   {
     id: text("id").primaryKey(),
     photoId: text("photo_id").notNull().references(() => photos.id),
-    kind: text("kind", { enum: ["instant", "autopick"] }).notNull(),
+    kind: text("kind", { enum: ["instant", "autopick", "scheduled"] }).notNull(), // scheduled: 管理者が日時を指定
     target: text("target", { enum: ["story"] }).notNull().default("story"), // フィードは運用開始後
     status: text("status", {
       enum: ["queued", "container_created", "published", "failed", "needs_review"],

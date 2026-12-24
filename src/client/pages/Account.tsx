@@ -40,10 +40,8 @@ export function Account({ user }: { user: User }) {
 
   return (
     <main className="page stack">
-      <div className="row spread">
-        <h1 style={{ margin: 0 }}>ログイン設定</h1>
-        <button type="button" className="link" onClick={() => navigate("/review")}>承認画面へ</button>
-      </div>
+      <button type="button" className="back" onClick={() => navigate("/review")}>‹ 承認画面</button>
+      <h1 style={{ margin: 0 }}>ログイン設定</h1>
       <p className="muted small" style={{ margin: 0 }}>{user.email}</p>
 
       <PasswordChange />

@@ -1,8 +1,9 @@
-import { useCallback, useEffect, useState, type FormEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import QRCode from "qrcode";
 import { api, ApiError, type User } from "../lib/api";
 import { navigate } from "../lib/router";
 import { Posts } from "./AdminPosts";
+import { composeStory } from "../lib/image";
 
 type Tab = "posts" | "invites" | "devices" | "members" | "settings";
 const TABS: { id: Tab; label: string }[] = [
@@ -63,7 +64,12 @@ export function Admin({ user }: { user: User }) {
           </button>
         ))}
       </div>
-      {tab === "posts" && <Posts />}
+      {tab === "posts" && (
+        <>
+          <Posts />
+          <Library />
+        </>
+      )}
       {tab === "invites" && <Invites />}
       {tab === "devices" && <Devices />}
       {tab === "members" && <Members me={user} />}
@@ -283,7 +289,7 @@ function Invites() {
 
 // ---------------- 撮影者の端末 ----------------
 
-type Device = { id: string; name: string; createdAt: number; lastSeenAt: number | null; revokedAt: number | null };
+type Device = { id: string; name: string; createdAt: number; lastSeenAt: number | null; revokedAt: number | null; trusted: boolean };
 
 function Devices() {
   const fetchDevices = useCallback(() => api<{ devices: Device[] }>("/admin/devices").then((r) => r.devices), []);
@@ -299,20 +305,130 @@ function Devices() {
     }
   }
 
+  async function setTrusted(d: Device, trusted: boolean) {
+    if (trusted && !confirm(`${d.name} さんを「信頼」にしますか？\nこの人が「ストーリーに投稿」を押すと、承認なしですぐ投稿されます。`)) return;
+    try {
+      await api(`/admin/devices/${d.id}`, { method: "PATCH", body: { trusted } });
+      await reload();
+    } catch (e) {
+      setError(messageOf(e));
+    }
+  }
+
   const active = (data ?? []).filter((d) => !d.revokedAt);
   return (
     <Section title={`参加中の撮影者（${active.length}）`}>
+      <p className="small muted" style={{ margin: 0 }}>
+        「信頼」にした人の写真は、承認なしですぐストーリーに出ます。顔を知っている部員だけにしてください。それ以外の人の写真は承認待ちになります。
+      </p>
       {error && <p className="error" role="alert">{error}</p>}
-      {data && active.length === 0 && <p className="muted small">まだ誰も参加していません。「招待」から QR を発行してください</p>}
+      {data && active.length === 0 && <p className="muted small">まだ誰も参加していません</p>}
       {active.map((d) => (
         <div key={d.id} className="list-row">
           <div>
-            <div>{d.name}</div>
+            <div>
+              {d.name}
+              {d.trusted && <span className="badge">信頼</span>}
+            </div>
             <div className="small muted">
               参加 {formatDate(d.createdAt)}・最終利用 {d.lastSeenAt ? formatDate(d.lastSeenAt) : "-"}
             </div>
           </div>
-          <button type="button" className="link danger" onClick={() => revoke(d)}>無効にする</button>
+          <div className="row" style={{ gap: 12 }}>
+            <button type="button" className="link" onClick={() => setTrusted(d, !d.trusted)}>
+              {d.trusted ? "信頼を外す" : "信頼する"}
+            </button>
+            <button type="button" className="link danger" onClick={() => revoke(d)}>無効にする</button>
+          </div>
+        </div>
+      ))}
+    </Section>
+  );
+}
+
+// ---------------- 自動投稿用の写真 ----------------
+
+type LibraryPhoto = { id: string; uploadedAt: number; post: { status: string; scheduledAt: number; publishedAt: number | null } | null };
+
+/** 告知画像などを登録しておき、日時指定、または自動投稿の時刻に出す */
+function Library() {
+  const fetchLibrary = useCallback(() => api<{ photos: LibraryPhoto[] }>("/admin/library").then((r) => r.photos), []);
+  const { data, error, setError, reload } = useLoader(fetchLibrary);
+  const fileRef = useRef<HTMLInputElement>(null);
+  const [when, setWhen] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [done, setDone] = useState("");
+
+  async function upload(e: FormEvent) {
+    e.preventDefault();
+    const files = [...(fileRef.current?.files ?? [])];
+    if (files.length === 0) return setError("写真を選んでください");
+    const scheduledAt = when ? new Date(when).getTime() : null;
+    if (scheduledAt !== null && files.length > 1) return setError("日時を指定するときは 1 枚ずつ登録してください");
+    setBusy(true);
+    setError("");
+    setDone("");
+    try {
+      for (const f of files) {
+        const img = await composeStory(f);
+        const form = new FormData();
+        form.append("image", img.blob, "image.jpg");
+        form.append("thumb", img.thumb, "thumb.jpg");
+        if (scheduledAt !== null) form.append("scheduledAt", String(scheduledAt));
+        await api("/admin/library", { body: form });
+      }
+      setDone(scheduledAt ? `${formatDate(scheduledAt)} に投稿する予定で登録しました` : `${files.length} 枚を自動投稿の候補に登録しました`);
+      if (fileRef.current) fileRef.current.value = "";
+      setWhen("");
+      await reload();
+    } catch (err) {
+      setError(messageOf(err));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function remove(p: LibraryPhoto) {
+    if (!confirm("この写真の登録を取り消しますか？")) return;
+    try {
+      await api(`/admin/library/${p.id}`, { method: "DELETE" });
+      await reload();
+    } catch (err) {
+      setError(messageOf(err));
+    }
+  }
+
+  const label = (p: LibraryPhoto) =>
+    !p.post
+      ? "自動投稿の候補"
+      : p.post.status === "published"
+        ? `投稿済み ${p.post.publishedAt ? formatDate(p.post.publishedAt) : ""}`
+        : `${formatDate(p.post.scheduledAt)} に投稿予定`;
+
+  return (
+    <Section title="自動投稿する写真を登録">
+      <p className="small muted" style={{ margin: 0 }}>
+        告知画像などを登録できます。日時を入れるとその日時に、空のままなら「設定」の自動投稿の時刻に、部員の「ためておく」写真と一緒に候補になります。
+      </p>
+      <form onSubmit={upload} className="stack">
+        <input ref={fileRef} type="file" accept="image/*" multiple />
+        <label>
+          投稿日時（空なら自動投稿の候補）
+          <input type="datetime-local" value={when} onChange={(e) => setWhen(e.target.value)} />
+        </label>
+        <button type="submit" disabled={busy}>{busy ? "登録中…" : "登録する"}</button>
+      </form>
+      {done && <p className="notice" role="status">{done}</p>}
+      {error && <p className="error" role="alert">{error}</p>}
+      {(data ?? []).map((p) => (
+        <div key={p.id} className="list-row">
+          <div className="row" style={{ gap: 12 }}>
+            <img src={`/api/review/photos/${p.id}/image?size=thumb`} alt="" width={45} height={80} style={{ borderRadius: 6, objectFit: "cover" }} />
+            <span className="small">{label(p)}</span>
+          </div>
+          {p.post?.status !== "published" && (
+            <button type="button" className="link danger" onClick={() => remove(p)}>取り消す</button>
+          )}
         </div>
       ))}
     </Section>

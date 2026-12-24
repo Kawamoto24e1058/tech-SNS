@@ -94,6 +94,7 @@ export function Login({ search, onLogin }: { search: string; onLogin: (u: User) 
   if (mode === "login") {
     return (
       <main className="page">
+        <button type="button" className="back" onClick={() => navigate("/")}>‹ ホーム</button>
         <h1>ログイン</h1>
         <p className="muted">承認者・管理者の方はこちら</p>
         {reauth && <p className="notice">安全のため、もう一度ログインしてください。</p>}
@@ -127,6 +128,7 @@ export function Login({ search, onLogin }: { search: string; onLogin: (u: User) 
   if (mode === "reset-email") {
     return (
       <main className="page">
+        <button type="button" className="back" onClick={() => navigate("/")}>‹ ホーム</button>
         <h1>パスワードを設定</h1>
         <p className="muted">登録されたメールアドレスに、確認コードを送ります。</p>
         <form onSubmit={requestCode} className="stack">
@@ -144,6 +146,7 @@ export function Login({ search, onLogin }: { search: string; onLogin: (u: User) 
 
   return (
     <main className="page">
+      <button type="button" className="back" onClick={() => navigate("/")}>‹ ホーム</button>
       <h1>パスワードを設定</h1>
       <form onSubmit={resetPassword} className="stack">
         <p style={{ margin: 0 }}>

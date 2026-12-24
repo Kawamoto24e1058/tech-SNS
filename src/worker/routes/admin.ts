@@ -1,5 +1,5 @@
 import { Hono } from "hono";
-import { and, count, desc, eq, isNull } from "drizzle-orm";
+import { and, count, desc, eq, inArray, isNull, ne } from "drizzle-orm";
 import { schema } from "../db";
 import type { AppEnv } from "../env";
 import { requireRecentAuth, requireUser } from "../auth/session";
@@ -10,6 +10,7 @@ import { inviteHash } from "./devices";
 import { getSettings } from "../lib/settings";
 import { notifyDiscord } from "../lib/discord";
 import { decryptToken, encryptToken } from "../lib/tokenCrypto";
+import { readJpegPart, savePhoto } from "./photos";
 
 const DAY = 24 * 60 * 60 * 1000;
 const MAX_ACTIVE_USERS = 10; // 承認者は 5 人程度の想定。余裕を持たせた上限
@@ -260,8 +261,10 @@ adminRoutes.get("/devices", async (c) => {
       createdAt: schema.devices.createdAt,
       lastSeenAt: schema.devices.lastSeenAt,
       revokedAt: schema.devices.revokedAt,
+      trusted: schema.devices.trusted,
     })
     .from(schema.devices)
+    .where(ne(schema.devices.id, LIBRARY_DEVICE_ID))
     .orderBy(desc(schema.devices.createdAt))
     .all();
   return c.json({ devices });
@@ -275,6 +278,120 @@ adminRoutes.delete("/devices/:id", async (c) => {
     .set({ revokedAt: Date.now() })
     .where(and(eq(schema.devices.id, id), isNull(schema.devices.revokedAt)));
   await audit(db, c.var.user!.id, "device.revoke", id);
+  return c.json({ ok: true });
+});
+
+/** 信頼済みにする / 外す。信頼済みの撮影者の写真は承認なしで投稿される */
+adminRoutes.patch("/devices/:id", async (c) => {
+  const db = c.var.db;
+  const id = c.req.param("id");
+  const b = await readJson(c);
+  if (typeof b.trusted !== "boolean") return err(c, 400, "invalid", "設定が正しくありません");
+  const updated = await db
+    .update(schema.devices)
+    .set({ trusted: b.trusted })
+    .where(and(eq(schema.devices.id, id), isNull(schema.devices.revokedAt), ne(schema.devices.id, LIBRARY_DEVICE_ID)))
+    .returning({ id: schema.devices.id })
+    .get();
+  if (!updated) return err(c, 404, "not_found", "撮影者が見つかりません");
+  await audit(db, c.var.user!.id, b.trusted ? "device.trust" : "device.untrust", id);
+  return c.json({ ok: true });
+});
+
+// ---- 自動投稿用の写真（管理者が登録） ----
+
+/** 管理者が登録した写真をまとめる内部用の端末（鍵は誰にも渡さない） */
+export const LIBRARY_DEVICE_ID = "library";
+
+async function ensureLibraryDevice(db: AppEnv["Variables"]["db"]) {
+  const random = crypto.getRandomValues(new Uint8Array(32));
+  await db
+    .insert(schema.devices)
+    .values({ id: LIBRARY_DEVICE_ID, name: "管理者が登録", tokenHash: `unused:${[...random].map((b) => b.toString(16).padStart(2, "0")).join("")}` })
+    .onConflictDoNothing();
+}
+
+adminRoutes.get("/library", async (c) => {
+  const db = c.var.db;
+  const photos = await db
+    .select({ id: schema.photos.id, uploadedAt: schema.photos.uploadedAt })
+    .from(schema.photos)
+    .where(and(eq(schema.photos.source, "library"), isNull(schema.photos.deletedAt)))
+    .orderBy(desc(schema.photos.uploadedAt))
+    .limit(200)
+    .all();
+  const posts = photos.length
+    ? await db
+        .select({ photoId: schema.posts.photoId, status: schema.posts.status, scheduledAt: schema.posts.scheduledAt, publishedAt: schema.posts.publishedAt })
+        .from(schema.posts)
+        .where(inArray(schema.posts.photoId, photos.map((p) => p.id)))
+        .all()
+    : [];
+  const byPhoto = new Map(posts.map((p) => [p.photoId, p]));
+  return c.json({ photos: photos.map((p) => ({ ...p, post: byPhoto.get(p.id) ?? null })) });
+});
+
+/**
+ * 自動投稿用の写真を登録する（multipart: image, thumb, scheduledAt?）。
+ * scheduledAt（ミリ秒）があればその日時に投稿、なければ自動投稿の候補に入る。
+ */
+adminRoutes.post("/library", async (c) => {
+  const db = c.var.db;
+  let form: FormData;
+  try {
+    form = await c.req.formData();
+  } catch {
+    return err(c, 400, "invalid_form", "送信形式が正しくありません");
+  }
+  const jpeg = await readJpegPart(form.get("image"), 8 * 1024 * 1024);
+  const thumb = await readJpegPart(form.get("thumb"), 200 * 1024);
+  if (!jpeg || !thumb) return err(c, 400, "invalid_jpeg", "画像を読み取れませんでした");
+
+  const now = Date.now();
+  const scheduledRaw = form.get("scheduledAt");
+  let scheduledAt: number | null = null;
+  if (typeof scheduledRaw === "string" && scheduledRaw) {
+    scheduledAt = Number(scheduledRaw);
+    if (!Number.isFinite(scheduledAt) || scheduledAt < now - 5 * 60_000 || scheduledAt > now + 365 * 86_400_000) {
+      return err(c, 400, "invalid_schedule", "投稿日時は今から 1 年以内で指定してください");
+    }
+  }
+
+  await ensureLibraryDevice(db);
+  const result = await savePhoto(c.env, db, {
+    jpeg,
+    thumb,
+    deviceId: LIBRARY_DEVICE_ID,
+    takenAt: now,
+    status: "approved",
+    instant: false,
+    source: "library",
+    uploadedBy: c.var.user!.id,
+  });
+  if (result.duplicate) return err(c, 409, "duplicate", "同じ写真がすでに登録されています");
+  if (scheduledAt !== null) {
+    await db
+      .insert(schema.posts)
+      .values({ id: crypto.randomUUID(), photoId: result.photo.id, kind: "scheduled", status: "queued", scheduledAt })
+      .onConflictDoNothing();
+  }
+  await audit(db, c.var.user!.id, "library.add", result.photo.id, scheduledAt ? { scheduledAt } : undefined);
+  return c.json({ photo: result.photo }, 201);
+});
+
+/** 登録した写真を取り下げる（投稿前なら予定も取り消す） */
+adminRoutes.delete("/library/:id", async (c) => {
+  const db = c.var.db;
+  const id = c.req.param("id");
+  const photo = await db
+    .update(schema.photos)
+    .set({ deletedAt: Date.now() })
+    .where(and(eq(schema.photos.id, id), eq(schema.photos.source, "library"), isNull(schema.photos.deletedAt)))
+    .returning({ id: schema.photos.id })
+    .get();
+  if (!photo) return err(c, 404, "not_found", "写真が見つかりません");
+  await db.delete(schema.posts).where(and(eq(schema.posts.photoId, id), eq(schema.posts.status, "queued")));
+  await audit(db, c.var.user!.id, "library.remove", id);
   return c.json({ ok: true });
 });
 

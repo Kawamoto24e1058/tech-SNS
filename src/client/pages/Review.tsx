@@ -129,6 +129,7 @@ export function Review({ user, onLogout }: { user: User; onLogout: () => void })
       <div className="row spread">
         <h1 style={{ margin: 0 }}>承認</h1>
         <div className="row" style={{ gap: 16 }}>
+          <button type="button" className="link" onClick={() => navigate("/camera")}>撮影</button>
           {user.role === "admin" && (
             <button type="button" className="link" onClick={() => navigate("/admin")}>管理</button>
           )}
