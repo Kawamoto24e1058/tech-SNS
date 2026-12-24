@@ -124,6 +124,7 @@ deviceRoutes.get("/me", requireDevice, async (c) => {
       approvalRequired: s.approvalRequired && !c.var.device!.trusted,
       autopickEnabled: s.autopickEnabled,
       autopickTimes: times,
+      trusted: c.var.device!.trusted,
     },
   });
 });

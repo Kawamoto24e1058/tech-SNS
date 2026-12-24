@@ -178,7 +178,7 @@ export function Camera({ device, rules: initialRules, onRevoked }: { device: Dev
   async function send(r: EditorResult, post: boolean) {
     if (!shot) return;
     await enqueue(r.image.blob, r.image.thumb, shot.takenAt, post, { format: shot.format, caption: r.caption, hasText: r.hasText });
-    const reviewed = shot.format === "feed" || r.hasText || text.approval;
+    const reviewed = shot.format === "feed" || (r.hasText && !rules?.trusted) || text.approval;
     setShot(null);
     setFlash(!post ? text.kept : reviewed ? "送りました。承認されたら投稿されます" : "投稿しました");
     setTimeout(() => setFlash(""), 3500);
@@ -218,6 +218,7 @@ export function Camera({ device, rules: initialRules, onRevoked }: { device: Dev
         postSub={feed ? "承認されたら、通常の投稿として出ます" : text.post}
         keepSub={text.keep}
         canSave={shot.canSave}
+        textNeedsReview={!rules?.trusted}
         onBack={() => setShot(null)}
         onSend={send}
       />
@@ -299,7 +300,7 @@ function Guide({ rules, first, onClose }: { rules: Rules | null; first: boolean;
         </li>
         <li>
           <strong>「ストーリーに投稿」を押す</strong>
-          <span>{text.post}。右上の「Aa 文字」で文字も入れられます（文字入りは承認されてから出ます）。</span>
+          <span>{text.post}。右上の「Aa 文字」で文字も入れられます{rules?.trusted ? "" : "（文字入りは承認されてから出ます）"}。</span>
         </li>
         <li>
           <strong>通常の投稿は、下の「投稿」に切り替え</strong>

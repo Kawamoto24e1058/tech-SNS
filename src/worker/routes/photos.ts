@@ -92,9 +92,9 @@ photoRoutes.post("/", requireDevice, async (c) => {
   }
 
   // 信頼済みの撮影者・承認なしの団体なら、承認を待たずに投稿できる。
-  // ただし、ずっと残る通常投稿と、文字を描き込んだ写真は、いつでも承認を通す
+  // ただし、ずっと残る通常投稿はいつでも承認を通す。文字入りは信頼済み（幹部）なら承認なし
   const settings = await getSettings(db);
-  const needsReview = format === "feed" || hasText || (settings.approvalRequired && !device.trusted);
+  const needsReview = format === "feed" || (!device.trusted && (hasText || settings.approvalRequired));
   const status = needsReview ? "pending" : "approved";
   const result = await savePhoto(c.env, db, {
     jpeg, thumb, deviceId: device.id, takenAt, status, instant, source: "device", format, hasText, caption: caption || null,

@@ -50,7 +50,7 @@ export async function api<T>(path: string, opts: Options = {}): Promise<T> {
 export type User = { id: string; email: string; name: string; role: "admin" | "approver" };
 export type Device = { id: string; name: string };
 /** 撮影画面で案内に使う投稿ルール */
-export type Rules = { approvalRequired: boolean; autopickEnabled: boolean; autopickTimes: string[] };
+export type Rules = { approvalRequired: boolean; autopickEnabled: boolean; autopickTimes: string[]; trusted?: boolean };
 
 /** 招待なしで参加できるか（読めなければ false 扱い＝招待コード欄を出す） */
 export const fetchOpenJoin = () =>

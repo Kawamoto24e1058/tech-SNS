@@ -27,9 +27,11 @@ export function PhotoEditor({
   postSub,
   keepSub,
   canSave,
+  textNeedsReview,
   onBack,
   onSend,
 }: {
+  textNeedsReview: boolean;
   base: ComposedImage;
   format: Format;
   postLabel: string;
@@ -170,7 +172,7 @@ export function PhotoEditor({
 
   const tagCount = countTags(caption);
   const captionError = tagCount > 30 ? "ハッシュタグは 30 個までです" : "";
-  const reviewNote = texts.length > 0 && format === "story" ? "文字入りの写真は、承認されてから投稿されます" : "";
+  const reviewNote = texts.length > 0 && format === "story" && textNeedsReview ? "文字入りの写真は、承認されてから投稿されます" : "";
 
   return (
     <main className="cam editor">
