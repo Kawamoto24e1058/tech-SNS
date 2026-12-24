@@ -26,8 +26,15 @@ export async function loginWithPasskey(): Promise<User | null> {
     if (cancelled(e)) return null;
     throw new ApiError(0, "passkey", "Face ID でログインできませんでした。メールのコードでログインしてください");
   }
-  const { user } = await api<{ user: User }>("/auth/passkey/login/verify", { body: response });
-  return user;
+  try {
+    const { user } = await api<{ user: User }>("/auth/passkey/login/verify", { body: response });
+    markPasskeyHere();
+    return user;
+  } catch (e) {
+    // 管理者に消された・削除済みのときは、次からボタンを出さない
+    if (e instanceof ApiError && e.code === "invalid_passkey") localStorage.removeItem(HERE_KEY);
+    throw e;
+  }
 }
 
 export async function registerPasskey(): Promise<boolean> {
@@ -43,12 +50,13 @@ export async function registerPasskey(): Promise<boolean> {
     throw new ApiError(0, "passkey", "Face ID を登録できませんでした");
   }
   await api("/auth/passkey/register/verify", { body: response });
+  markPasskeyHere();
   return true;
 }
 
 export type Passkey = { id: string; name: string; createdAt: number; lastUsedAt: number | null };
 
-// 「あとで」を選んだ人に毎回聞かないための印（端末ごと）
-const DECLINED_KEY = "passkey-setup-declined";
-export const setupDeclined = () => localStorage.getItem(DECLINED_KEY) === "1";
-export const declineSetup = () => localStorage.setItem(DECLINED_KEY, "1");
+// この端末で Face ID を登録・使用したことがあるか（ログイン画面にボタンを出すかの目安）
+const HERE_KEY = "passkey-here";
+export const hasPasskeyHere = () => localStorage.getItem(HERE_KEY) === "1";
+const markPasskeyHere = () => localStorage.setItem(HERE_KEY, "1");

@@ -331,7 +331,7 @@ function Members({ me }: { me: User }) {
           </label>
           <button type="submit">追加</button>
           <p className="small muted" style={{ margin: 0 }}>
-            追加した人は、ログイン画面で自分のメールアドレスを入れるとログインできます。
+            追加した人には、ログイン画面の「はじめての方・パスワードを忘れた方」から、自分でパスワードを決めてもらってください（確認コードがメールで届きます）。
           </p>
         </form>
       </Section>

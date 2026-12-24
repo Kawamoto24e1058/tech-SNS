@@ -1,23 +1,30 @@
 import { useEffect, useRef, useState, type FormEvent } from "react";
 import { api, ApiError, type User } from "../lib/api";
 import { navigate, safeNext } from "../lib/router";
-import { declineSetup, loginWithPasskey, passkeyAvailable, registerPasskey, setupDeclined, type Passkey } from "../lib/passkey";
+import { hasPasskeyHere, loginWithPasskey, passkeyAvailable } from "../lib/passkey";
 
 const RESEND_WAIT = 60;
+const message = (e: unknown) => (e instanceof ApiError ? e.message : "エラーが発生しました");
 
+/**
+ * ログイン。ふだんはメールアドレス + パスワード（iPhone のパスワード自動入力で Face ID）。
+ * 初めての人・忘れた人は、メールの確認コードでパスワードを決める。
+ */
 export function Login({ search, onLogin }: { search: string; onLogin: (u: User) => void }) {
-  const [step, setStep] = useState<"email" | "code" | "setup">("email");
-  const [passkeyOk, setPasskeyOk] = useState(false);
+  const [mode, setMode] = useState<"login" | "reset-email" | "reset-code">("login");
   const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
   const [code, setCode] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [wait, setWait] = useState(0);
+  const [faceId, setFaceId] = useState(false);
   const codeRef = useRef<HTMLInputElement>(null);
   const reauth = new URLSearchParams(search).get("reason") === "reauth";
 
   useEffect(() => {
-    passkeyAvailable().then(setPasskeyOk);
+    // 「ログイン設定」で Face ID を登録した端末だけ、Face ID のボタンを出す
+    if (hasPasskeyHere()) passkeyAvailable().then(setFaceId);
   }, []);
 
   useEffect(() => {
@@ -26,166 +33,158 @@ export function Login({ search, onLogin }: { search: string; onLogin: (u: User) 
     return () => clearTimeout(t);
   }, [wait]);
 
-  async function requestCode(e?: FormEvent) {
-    e?.preventDefault();
+  const done = (user: User) => {
+    onLogin(user);
+    navigate(safeNext(search, "/review"), true);
+  };
+
+  async function run(fn: () => Promise<void>) {
     setError("");
     setBusy(true);
     try {
-      await api("/auth/otp/request", { body: { email } });
-      setStep("code");
+      await fn();
+    } catch (e) {
+      setError(message(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const login = (e: FormEvent) => {
+    e.preventDefault();
+    run(async () => {
+      const { user } = await api<{ user: User }>("/auth/login", { body: { email, password } });
+      done(user);
+    });
+  };
+
+  const requestCode = (e?: FormEvent) => {
+    e?.preventDefault();
+    run(async () => {
+      try {
+        await api("/auth/otp/request", { body: { email } });
+      } catch (err) {
+        if (err instanceof ApiError && err.code === "rate_limited") setMode("reset-code");
+        throw err;
+      }
+      setMode("reset-code");
       setCode("");
+      setPassword("");
       setWait(RESEND_WAIT);
       setTimeout(() => codeRef.current?.focus(), 0);
-    } catch (err) {
-      setError(err instanceof ApiError ? err.message : "エラーが発生しました");
-      if (err instanceof ApiError && err.code === "rate_limited") setStep("code");
-    } finally {
-      setBusy(false);
-    }
-  }
+    });
+  };
 
-  async function verify(e: FormEvent) {
+  const resetPassword = (e: FormEvent) => {
     e.preventDefault();
-    setError("");
-    setBusy(true);
-    try {
-      const { user } = await api<{ user: User }>("/auth/otp/verify", { body: { email, code } });
-      onLogin(user);
-      // Face ID が使える端末で、まだ登録がなければ「次回から Face ID で」と勧める
-      if (passkeyOk && !setupDeclined()) {
-        const { passkeys } = await api<{ passkeys: Passkey[] }>("/auth/passkey").catch(() => ({ passkeys: [{} as Passkey] }));
-        if (passkeys.length === 0) {
-          setStep("setup");
-          return;
-        }
-      }
-      done();
-    } catch (err) {
-      setError(err instanceof ApiError ? err.message : "エラーが発生しました");
-    } finally {
-      setBusy(false);
-    }
-  }
+    run(async () => {
+      const { user } = await api<{ user: User }>("/auth/password/reset", { body: { email, code, password } });
+      done(user);
+    });
+  };
 
-  const done = () => navigate(safeNext(search, "/review"), true);
-
-  async function passkeyLogin() {
-    setError("");
-    setBusy(true);
-    try {
+  const faceIdLogin = () =>
+    run(async () => {
       const user = await loginWithPasskey();
-      if (user) {
-        onLogin(user);
-        done();
-      }
-    } catch (err) {
-      setError(err instanceof ApiError ? err.message : "エラーが発生しました");
-    } finally {
-      setBusy(false);
-    }
-  }
+      if (user) done(user);
+    });
 
-  async function setupPasskey() {
-    setError("");
-    setBusy(true);
-    try {
-      if (await registerPasskey()) done();
-    } catch (err) {
-      setError(err instanceof ApiError ? err.message : "エラーが発生しました");
-    } finally {
-      setBusy(false);
-    }
-  }
+  const errorView = error && <p className="error" role="alert">{error}</p>;
 
-  if (step === "setup") {
+  if (mode === "login") {
     return (
-      <main className="page stack">
-        <h1>次回から Face ID でログイン</h1>
-        <p>
-          この端末を登録すると、次からはメールのコードなしで、顔をかざすだけでログインできます。
-        </p>
-        <p className="muted small">
-          顔のデータは端末の中だけで使われ、このアプリには送られません。
-        </p>
-        {error && <p className="error" role="alert">{error}</p>}
-        <button type="button" onClick={setupPasskey} disabled={busy}>
-          {busy ? "登録中…" : "Face ID を設定する"}
-        </button>
-        <button type="button" className="secondary" disabled={busy} onClick={() => { declineSetup(); done(); }}>
-          あとで
-        </button>
+      <main className="page">
+        <h1>ログイン</h1>
+        <p className="muted">承認者・管理者の方はこちら</p>
+        {reauth && <p className="notice">安全のため、もう一度ログインしてください。</p>}
+
+        <form onSubmit={login} className="stack">
+          <label>
+            メールアドレス
+            <input type="email" name="email" autoComplete="username" inputMode="email" required value={email} onChange={(e) => setEmail(e.target.value)} />
+          </label>
+          <label>
+            パスワード
+            <input type="password" name="password" autoComplete="current-password" required value={password} onChange={(e) => setPassword(e.target.value)} />
+          </label>
+          {errorView}
+          <button type="submit" disabled={busy || !email || !password}>
+            {busy ? "確認中…" : "ログイン"}
+          </button>
+          {faceId && (
+            <button type="button" className="secondary" disabled={busy} onClick={faceIdLogin}>
+              Face ID でログイン
+            </button>
+          )}
+          <button type="button" className="link" onClick={() => { setMode("reset-email"); setError(""); }}>
+            はじめての方・パスワードを忘れた方
+          </button>
+        </form>
+      </main>
+    );
+  }
+
+  if (mode === "reset-email") {
+    return (
+      <main className="page">
+        <h1>パスワードを設定</h1>
+        <p className="muted">登録されたメールアドレスに、確認コードを送ります。</p>
+        <form onSubmit={requestCode} className="stack">
+          <label>
+            メールアドレス
+            <input type="email" autoComplete="username" inputMode="email" required value={email} onChange={(e) => setEmail(e.target.value)} />
+          </label>
+          {errorView}
+          <button type="submit" disabled={busy || !email}>{busy ? "送信中…" : "確認コードを送る"}</button>
+          <button type="button" className="link" onClick={() => { setMode("login"); setError(""); }}>ログインに戻る</button>
+        </form>
       </main>
     );
   }
 
   return (
     <main className="page">
-      <h1>ログイン</h1>
-      <p className="muted">承認者・管理者の方はこちら</p>
-      {reauth && <p className="notice">安全のため、もう一度ログインしてください。</p>}
-
-      {step === "email" && passkeyOk && (
-        <div className="stack" style={{ marginBottom: 24 }}>
-          <button type="button" onClick={passkeyLogin} disabled={busy}>
-            Face ID でログイン
+      <h1>パスワードを設定</h1>
+      <form onSubmit={resetPassword} className="stack">
+        <p style={{ margin: 0 }}>
+          <strong>{email}</strong> に 6 桁の確認コードを送りました（10 分有効）。
+        </p>
+        {/* iPhone がパスワードをこのアドレスに紐づけて保存できるよう、見えないユーザー名欄を置く */}
+        <input type="email" autoComplete="username" value={email} readOnly hidden />
+        <label>
+          確認コード
+          <input
+            ref={codeRef}
+            inputMode="numeric"
+            autoComplete="one-time-code"
+            pattern="[0-9]{6}"
+            maxLength={6}
+            required
+            value={code}
+            onChange={(e) => setCode(e.target.value.replace(/\D/g, ""))}
+          />
+        </label>
+        <label>
+          新しいパスワード（8 文字以上）
+          <input type="password" autoComplete="new-password" minLength={8} required value={password} onChange={(e) => setPassword(e.target.value)} />
+        </label>
+        <p className="muted small" style={{ margin: 0 }}>
+          iPhone で「パスワードを保存しますか？」と出たら「保存」を押してください。次からは自動で入力されます。
+        </p>
+        {errorView}
+        <button type="submit" disabled={busy || code.length !== 6 || password.length < 8}>
+          {busy ? "設定中…" : "パスワードを決めてログイン"}
+        </button>
+        <div className="row">
+          <button type="button" className="link" disabled={busy || wait > 0} onClick={() => requestCode()}>
+            {wait > 0 ? `コードを再送（${wait} 秒後）` : "コードを再送"}
           </button>
-          <p className="muted small" style={{ margin: 0, textAlign: "center" }}>
-            はじめての方・Face ID を登録していない方は、メールのコードでログイン
-          </p>
+          <button type="button" className="link" onClick={() => { setMode("reset-email"); setError(""); }}>
+            アドレスを変える
+          </button>
         </div>
-      )}
-
-      {step === "email" ? (
-        <form onSubmit={requestCode} className="stack">
-          <label>
-            メールアドレス
-            <input
-              type="email"
-              autoComplete="email"
-              inputMode="email"
-              required
-              value={email}
-              onChange={(e) => setEmail(e.target.value)}
-            />
-          </label>
-          {error && <p className="error" role="alert">{error}</p>}
-          <button type="submit" className={passkeyOk ? "secondary" : undefined} disabled={busy || !email}>
-            {busy ? "送信中…" : "ログインコードを送る"}
-          </button>
-        </form>
-      ) : (
-        <form onSubmit={verify} className="stack">
-          <p>
-            <strong>{email}</strong> に 6 桁のコードを送りました。10 分以内に入力してください。
-          </p>
-          <label>
-            ログインコード
-            <input
-              ref={codeRef}
-              inputMode="numeric"
-              autoComplete="one-time-code"
-              pattern="[0-9]{6}"
-              maxLength={6}
-              required
-              value={code}
-              onChange={(e) => setCode(e.target.value.replace(/\D/g, ""))}
-            />
-          </label>
-          {error && <p className="error" role="alert">{error}</p>}
-          <button type="submit" disabled={busy || code.length !== 6}>
-            {busy ? "確認中…" : "ログイン"}
-          </button>
-          <div className="row">
-            <button type="button" className="link" disabled={busy || wait > 0} onClick={() => requestCode()}>
-              {wait > 0 ? `コードを再送（${wait} 秒後）` : "コードを再送"}
-            </button>
-            <button type="button" className="link" onClick={() => { setStep("email"); setError(""); }}>
-              アドレスを変える
-            </button>
-          </div>
-          <p className="muted small">届かないときは、迷惑メールフォルダも確認してください。</p>
-        </form>
-      )}
+        <p className="muted small">届かないときは、迷惑メールフォルダも確認してください。</p>
+      </form>
     </main>
   );
 }

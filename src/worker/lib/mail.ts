@@ -7,10 +7,10 @@ import { LogLevel, WorkerMailer } from "worker-mailer";
  * 3. どちらも未設定なら送らずにログへ出す（開発用）
  */
 export async function sendOtpMail(env: Env, to: string, code: string): Promise<void> {
-  const subject = `ログインコード: ${code}`;
+  const subject = `確認コード: ${code}`;
   const text = [
-    `ログインコードは ${code} です。`,
-    "10 分以内に入力してください。",
+    `パスワード設定用の確認コードは ${code} です。`,
+    "10 分以内に、画面に入力してパスワードを決めてください。",
     "",
     "心当たりがない場合は、このメールを無視してください。",
   ].join("\n");

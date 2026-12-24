@@ -12,6 +12,10 @@ export const users = sqliteTable("users", {
   role: text("role", { enum: ["admin", "approver"] }).notNull(),
   createdAt: integer("created_at").notNull().default(now),
   disabledAt: integer("disabled_at"),
+  passwordHash: text("password_hash"), // 未設定なら null（初回はメールのコードで設定）
+  passwordUpdatedAt: integer("password_updated_at"),
+  failedLogins: integer("failed_logins").notNull().default(0), // 10 回で 15 分ロック
+  lockedUntil: integer("locked_until"),
 });
 
 /** メールのワンタイムコード。コードはハッシュのみ保存する */

@@ -2,10 +2,11 @@ import { Hono } from "hono";
 import { and, count, desc, eq, gt, isNull, lt, sql } from "drizzle-orm";
 import { schema } from "../db";
 import type { AppEnv } from "../env";
-import { createSession, destroySession } from "../auth/session";
+import { createSession, destroySession, requireUser } from "../auth/session";
 import { hmacHex, randomOtp, safeEqual } from "../lib/crypto";
 import { err, isEmail, normalizeEmail, readJson } from "../lib/http";
 import { sendOtpMail } from "../lib/mail";
+import { hashPassword, passwordProblem, verifyPassword } from "../lib/password";
 import { audit } from "../lib/audit";
 
 const MINUTE = 60 * 1000;
@@ -13,6 +14,8 @@ const OTP_TTL = 10 * MINUTE;
 const OTP_MAX_ATTEMPTS = 5;
 const RESEND_INTERVAL = MINUTE; // 同じアドレスへは 1 分に 1 回
 const HOURLY_LIMIT = 5; // 同じアドレスへは 1 時間に 5 回
+const LOGIN_MAX_FAILURES = 10; // パスワードを 10 回間違えたら
+const LOCK_DURATION = 15 * MINUTE; // 15 分ロック
 
 export const authRoutes = new Hono<AppEnv>();
 
@@ -91,14 +94,13 @@ authRoutes.post("/otp/request", async (c) => {
   return ok;
 });
 
-/** ワンタイムコードの照合 → ログイン */
-authRoutes.post("/otp/verify", async (c) => {
-  const db = c.var.db;
-  const body = await readJson(c);
-  const email = normalizeEmail(body.email);
-  const code = typeof body.code === "string" ? body.code.replace(/\D/g, "") : "";
-  const invalid = () => err(c, 401, "invalid_code", "コードが正しくないか、期限が切れています");
-  if (!isEmail(email) || code.length !== 6) return invalid();
+/**
+ * ワンタイムコードを照合して使用済みにする。正しければその人を返す。
+ * （パスワードの初回設定・再設定のときだけ使う）
+ */
+async function consumeOtp(env: Env, db: AppEnv["Variables"]["db"], email: string, rawCode: unknown) {
+  const code = typeof rawCode === "string" ? rawCode.replace(/\D/g, "") : "";
+  if (!isEmail(email) || code.length !== 6) return null;
 
   const now = Date.now();
   // 試行回数を先に 1 増やす（条件付き UPDATE なので同時アクセスでも上限を超えない）
@@ -115,30 +117,120 @@ authRoutes.post("/otp/verify", async (c) => {
     )
     .returning({ id: schema.otpCodes.id, codeHash: schema.otpCodes.codeHash })
     .get();
-  if (!otp) return invalid();
+  if (!otp) return null;
 
-  const expected = await hmacHex(c.env.AUTH_SECRET, `otp:${email}:${code}`);
-  if (!safeEqual(otp.codeHash, expected)) return invalid();
+  const expected = await hmacHex(env.AUTH_SECRET, `otp:${email}:${code}`);
+  if (!safeEqual(otp.codeHash, expected)) return null;
 
-  // 使用済みにする。同じコードで 2 回ログインできないよう、未使用のときだけ更新
+  // 使用済みにする。同じコードで 2 回使えないよう、未使用のときだけ更新
   const consumed = await db
     .update(schema.otpCodes)
     .set({ consumedAt: now })
     .where(and(eq(schema.otpCodes.id, otp.id), isNull(schema.otpCodes.consumedAt)))
     .returning({ id: schema.otpCodes.id })
     .get();
-  if (!consumed) return invalid();
+  if (!consumed) return null;
+
+  return db
+    .select()
+    .from(schema.users)
+    .where(and(eq(schema.users.email, email), isNull(schema.users.disabledAt)))
+    .get();
+}
+
+const publicUser = (u: typeof schema.users.$inferSelect) => ({ id: u.id, email: u.email, name: u.name, role: u.role });
+
+/** パスワードの初回設定・再設定（メールのコードで本人確認）→ そのままログイン */
+authRoutes.post("/password/reset", async (c) => {
+  const db = c.var.db;
+  const body = await readJson(c);
+  const email = normalizeEmail(body.email);
+  const password = typeof body.password === "string" ? body.password : "";
+  const problem = passwordProblem(password, email);
+  if (problem) return err(c, 400, "weak_password", problem);
+
+  const user = await consumeOtp(c.env, db, email, body.code);
+  if (!user) return err(c, 401, "invalid_code", "コードが正しくないか、期限が切れています");
+
+  const now = Date.now();
+  await db.batch([
+    db
+      .update(schema.users)
+      .set({ passwordHash: await hashPassword(c.env.AUTH_SECRET, password), passwordUpdatedAt: now, failedLogins: 0, lockedUntil: null })
+      .where(eq(schema.users.id, user.id)),
+    // 再設定のときは、ほかの端末のログインをすべて切る
+    db
+      .update(schema.sessions)
+      .set({ revokedAt: now })
+      .where(and(eq(schema.sessions.userId, user.id), isNull(schema.sessions.revokedAt))),
+  ]);
+  await createSession(c, user.id);
+  await audit(db, user.id, user.passwordHash ? "auth.password_reset" : "auth.password_set");
+  return c.json({ user: publicUser(user) });
+});
+
+/** メールアドレス + パスワードでログイン */
+authRoutes.post("/login", async (c) => {
+  const db = c.var.db;
+  const body = await readJson(c);
+  const email = normalizeEmail(body.email);
+  const password = typeof body.password === "string" ? body.password.slice(0, 256) : "";
+  const invalid = () => err(c, 401, "invalid_login", "メールアドレスかパスワードが違います");
+  if (!isEmail(email) || !password) return invalid();
 
   const user = await db
     .select()
     .from(schema.users)
     .where(and(eq(schema.users.email, email), isNull(schema.users.disabledAt)))
     .get();
-  if (!user) return invalid();
 
+  const now = Date.now();
+  if (user?.lockedUntil && user.lockedUntil > now) {
+    const min = Math.ceil((user.lockedUntil - now) / MINUTE);
+    return err(c, 429, "locked", `パスワードを続けて間違えたため、${min} 分ほどログインできません。急ぐときは「パスワードを忘れた」から設定し直してください`);
+  }
+
+  // 登録がない人・未設定の人も同じ時間をかけて同じ応答にする
+  const ok = await verifyPassword(c.env.AUTH_SECRET, password, user?.passwordHash ?? null);
+  if (!user) return invalid();
+  if (!ok) {
+    const failed = user.failedLogins + 1;
+    await db
+      .update(schema.users)
+      .set(failed >= LOGIN_MAX_FAILURES ? { failedLogins: 0, lockedUntil: now + LOCK_DURATION } : { failedLogins: failed })
+      .where(eq(schema.users.id, user.id));
+    if (failed >= LOGIN_MAX_FAILURES) await audit(db, user.id, "auth.locked");
+    return invalid();
+  }
+
+  if (user.failedLogins > 0 || user.lockedUntil) {
+    await db.update(schema.users).set({ failedLogins: 0, lockedUntil: null }).where(eq(schema.users.id, user.id));
+  }
   await createSession(c, user.id);
   await audit(db, user.id, "auth.login");
-  return c.json({ user: { id: user.id, email: user.email, name: user.name, role: user.role } });
+  return c.json({ user: publicUser(user) });
+});
+
+/** ログイン中にパスワードを変える（今のパスワードが必要） */
+authRoutes.post("/password/change", requireUser(), async (c) => {
+  const db = c.var.db;
+  const body = await readJson(c);
+  const me = c.var.user!;
+  const next = typeof body.password === "string" ? body.password : "";
+  const problem = passwordProblem(next, me.email);
+  if (problem) return err(c, 400, "weak_password", problem);
+
+  const user = await db.select().from(schema.users).where(eq(schema.users.id, me.id)).get();
+  const current = typeof body.current === "string" ? body.current.slice(0, 256) : "";
+  if (!user || !(await verifyPassword(c.env.AUTH_SECRET, current, user.passwordHash))) {
+    return err(c, 401, "invalid_login", "今のパスワードが違います");
+  }
+  await db
+    .update(schema.users)
+    .set({ passwordHash: await hashPassword(c.env.AUTH_SECRET, next), passwordUpdatedAt: Date.now() })
+    .where(eq(schema.users.id, user.id));
+  await audit(db, user.id, "auth.password_change");
+  return c.json({ ok: true });
 });
 
 authRoutes.post("/logout", async (c) => {

@@ -59,8 +59,10 @@
 
 | メソッド・パス | 権限 | 内容 |
 |---|---|---|
-| POST /api/auth/otp/request | なし | コード発行。未登録でも同じ応答。1 分に 1 回・1 時間に 5 回まで |
-| POST /api/auth/otp/verify | なし | コード照合 → セッション Cookie 発行。5 回失敗でコード無効 |
+| POST /api/auth/login | なし | メールアドレス + パスワードでログイン。10 回失敗で 15 分ロック。未登録・未設定でも同じ応答 |
+| POST /api/auth/otp/request | なし | パスワード設定用の確認コードをメールで送る。未登録でも同じ応答。1 分に 1 回・1 時間に 5 回まで |
+| POST /api/auth/password/reset | なし | 確認コード + 新しいパスワード → 設定してログイン（ほかの端末のログインは切る）。コードは 5 回失敗で無効 |
+| POST /api/auth/password/change | ログイン中 | 今のパスワード + 新しいパスワード |
 | POST /api/auth/logout | なし | セッション失効 |
 | GET /api/auth/me | なし | ログイン中の人（未ログインなら user: null） |
 | POST /api/auth/passkey/login/options, /login/verify | なし | Face ID（パスキー）でログイン。メールアドレス入力なし（端末のパスキーから選ぶ） |
@@ -79,13 +81,14 @@
 | POST /api/review/decide | 承認者 | まとめて承認・却下（承認待ちのものだけ更新する先勝ち。処理済みは skipped） |
 
 安全対策:
+- パスワードは PBKDF2-SHA256（10 万回）+ AUTH_SECRET の HMAC で保存。8 文字以上・よくあるもの・メールアドレスを含むものは不可
 - ワンタイムコード・招待コードは HMAC（AUTH_SECRET）、セッション ID・端末の鍵は SHA-256 で保存
 - Cookie は HttpOnly・SameSite=Lax、HTTPS では `__Host-sid`
 - 書き込み系は同一オリジンのみ受け付け（hono/csrf + Origin / Sec-Fetch-Site の確認）
 - 最初の管理者は BOOTSTRAP_ADMIN_EMAIL（管理者が 0 人のときだけ有効）
 - パスキー: 公開鍵のみ保存。本人確認（Face ID 等）必須。チャレンジは D1 に置き 1 回で削除・5 分で失効（ID は `__Host-wa` Cookie）
 - 管理者の「ログアウトさせる」と無効化では、その人のパスキーも削除する（次はメールのコードから）
-- メールのコードは、パスキーを無くしたとき・新しい端末の予備として残す
+- パスキーは任意（「ログイン設定」から登録）。iPhone にパスワードを保存していれば、Face ID で自動入力されるため
 
 ## 画面（実装済み・見た目は仮）
 
