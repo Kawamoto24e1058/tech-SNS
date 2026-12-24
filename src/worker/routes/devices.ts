@@ -1,5 +1,5 @@
 import { Hono, type MiddlewareHandler } from "hono";
-import { and, eq, gt, isNull, lt, or, sql } from "drizzle-orm";
+import { and, count, eq, gt, isNull, lt, or, sql } from "drizzle-orm";
 import { schema } from "../db";
 import type { AppEnv } from "../env";
 import { hmacHex, randomToken, sha256Hex } from "../lib/crypto";
@@ -36,30 +36,64 @@ export const requireDevice: MiddlewareHandler<AppEnv> = async (c, next) => {
 export const deviceRoutes = new Hono<AppEnv>();
 
 /** 招待コードで参加し、端末の鍵を受け取る。鍵はこの応答でしか返さない */
+const JOIN_PER_IP_PER_HOUR = 5;
+
+/** 参加のしかた（招待なしで参加できるか）。参加画面の表示に使う */
+deviceRoutes.get("/join-info", async (c) => {
+  const s = await getSettings(c.var.db);
+  return c.json({ openJoin: s.openJoin });
+});
+
+/**
+ * 撮影者として参加し、端末の鍵を受け取る。鍵はこの応答でしか返さない。
+ * 招待コードがあればそれを使い、なければ「招待なしで参加できる」設定のときだけ参加できる。
+ */
 deviceRoutes.post("/join", async (c) => {
   const db = c.var.db;
   const body = await readJson(c);
   const code = normalizeInviteCode(body.code);
   const name = typeof body.name === "string" ? body.name.trim().slice(0, 40) : "";
   if (!name) return err(c, 400, "invalid_name", "名前を入力してください");
-  if (code.length !== 10) return err(c, 400, "invalid_code", "招待コードを確認してください");
+  if (code && code.length !== 10) return err(c, 400, "invalid_code", "招待コードを確認してください");
 
   const now = Date.now();
-  // 有効な招待コードなら使用回数を 1 増やす（上限を超えないよう条件付き UPDATE）
-  const invite = await db
-    .update(schema.invites)
-    .set({ useCount: sql`${schema.invites.useCount} + 1` })
-    .where(
-      and(
-        eq(schema.invites.codeHash, await inviteHash(c.env, code)),
-        isNull(schema.invites.revokedAt),
-        gt(schema.invites.expiresAt, now),
-        or(isNull(schema.invites.maxUses), lt(schema.invites.useCount, schema.invites.maxUses)),
-      ),
-    )
-    .returning({ id: schema.invites.id })
+  // 同じ回線からの大量登録を防ぐ（IP は HMAC にして保存）
+  const ip = c.req.header("cf-connecting-ip") ?? "local";
+  const ipHash = await hmacHex(c.env.AUTH_SECRET, `join-ip:${ip}`);
+  const recent = await db
+    .select({ n: count() })
+    .from(schema.devices)
+    .where(and(eq(schema.devices.joinIpHash, ipHash), gt(schema.devices.createdAt, now - 60 * 60 * 1000)))
     .get();
-  if (!invite) return err(c, 400, "invalid_code", "招待コードが正しくないか、期限が切れています");
+  if ((recent?.n ?? 0) >= JOIN_PER_IP_PER_HOUR) {
+    return err(c, 429, "rate_limited", "参加が続いたため、しばらく待ってからお試しください");
+  }
+
+  let inviteId: string | null = null;
+  if (code) {
+    // 有効な招待コードなら使用回数を 1 増やす（上限を超えないよう条件付き UPDATE）
+    const invite = await db
+      .update(schema.invites)
+      .set({ useCount: sql`${schema.invites.useCount} + 1` })
+      .where(
+        and(
+          eq(schema.invites.codeHash, await inviteHash(c.env, code)),
+          isNull(schema.invites.revokedAt),
+          gt(schema.invites.expiresAt, now),
+          or(isNull(schema.invites.maxUses), lt(schema.invites.useCount, schema.invites.maxUses)),
+        ),
+      )
+      .returning({ id: schema.invites.id })
+      .get();
+    if (invite) inviteId = invite.id;
+  }
+  if (!inviteId) {
+    const s = await getSettings(db);
+    // 招待なしで参加できる設定なら、古い・止めたリンクから来た人もそのまま参加させる
+    if (!s.openJoin) {
+      return err(c, 400, "invalid_code", code ? "招待コードが正しくないか、期限が切れています" : "参加には招待リンクが必要です。管理者に聞いてください");
+    }
+  }
 
   const token = randomToken();
   const id = crypto.randomUUID();
@@ -67,7 +101,9 @@ deviceRoutes.post("/join", async (c) => {
     id,
     name,
     tokenHash: await sha256Hex(token),
-    inviteId: invite.id,
+    inviteId,
+    joinIpHash: ipHash,
+    createdAt: now,
     lastSeenAt: now,
   });
   return c.json({ device: { id, name }, token }, 201);

@@ -68,7 +68,8 @@
 | POST /api/auth/passkey/login/options, /login/verify | なし | Face ID（パスキー）でログイン。メールアドレス入力なし（端末のパスキーから選ぶ） |
 | POST /api/auth/passkey/register/options, /register/verify | ログイン中（ログインから 24 時間以内） | この端末のパスキーを登録（1 人 10 個まで） |
 | GET /api/auth/passkey, DELETE /api/auth/passkey/:id | ログイン中 | 自分のパスキーの一覧・削除 |
-| POST /api/devices/join | なし | 招待コード + 名前 → 端末の鍵（この応答でのみ返す） |
+| GET /api/devices/join-info | なし | 招待なしで参加できるか（設定 openJoin） |
+| POST /api/devices/join | なし | 名前（+ 招待コード）→ 端末の鍵（この応答でのみ返す）。openJoin なら招待コード不要。同じ IP から 1 時間 5 台まで |
 | GET /api/devices/me | 端末の鍵 | 端末情報 |
 | GET/POST /api/admin/users, PATCH/DELETE /api/admin/users/:id | 管理者（追加・変更・無効化はログインから 24 時間以内） | 承認者・管理者の管理 |
 | POST /api/admin/users/:id/revoke-sessions | 管理者 | その人のログインをすべて切る |

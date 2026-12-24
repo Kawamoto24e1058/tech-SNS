@@ -50,3 +50,7 @@ export type User = { id: string; email: string; name: string; role: "admin" | "a
 export type Device = { id: string; name: string };
 /** 撮影画面で案内に使う投稿ルール */
 export type Rules = { approvalRequired: boolean; autopickEnabled: boolean; autopickTimes: string[] };
+
+/** 招待なしで参加できるか（読めなければ false 扱い＝招待コード欄を出す） */
+export const fetchOpenJoin = () =>
+  api<{ openJoin: boolean }>("/devices/join-info").then((r) => r.openJoin).catch(() => false);

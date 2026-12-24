@@ -284,6 +284,7 @@ const TIME_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
 
 const publicSettings = (s: Awaited<ReturnType<typeof getSettings>>) => ({
   approvalRequired: s.approvalRequired,
+  openJoin: s.openJoin,
   autopickEnabled: s.autopickEnabled,
   autopickTimes: JSON.parse(s.autopickTimes) as string[],
   autopickDays: JSON.parse(s.autopickDays) as number[],
@@ -302,11 +303,20 @@ adminRoutes.put("/settings", requireRecentAuth, async (c) => {
 
   if (b.approvalRequired !== undefined) {
     if (typeof b.approvalRequired !== "boolean") return err(c, 400, "invalid", "承認の設定が正しくありません");
-    // 部の参加リンクは部外に漏れる可能性があるため、確認なしで投稿される設定とは組み合わせない
-    if (!b.approvalRequired && (await activeClubLink(c.var.db))) {
-      return err(c, 409, "club_link_active", "部の参加リンクを使っている間は、承認をオフにできません。先に「招待」で参加リンクを止めてください");
-    }
     patch.approvalRequired = b.approvalRequired;
+  }
+  if (b.openJoin !== undefined) {
+    if (typeof b.openJoin !== "boolean") return err(c, 400, "invalid", "参加方法の設定が正しくありません");
+    patch.openJoin = b.openJoin;
+  }
+  // 招待なしの参加・部の参加リンクは部外に漏れる可能性があるため、確認なしで投稿される設定とは組み合わせない
+  const current = await getSettings(db);
+  const approval = patch.approvalRequired ?? current.approvalRequired;
+  if (!approval && (patch.openJoin ?? current.openJoin)) {
+    return err(c, 409, "open_join_active", "「招待なしで参加できる」がオンの間は、承認をオフにできません。先に参加方法をオフにしてください");
+  }
+  if (!approval && (await activeClubLink(db))) {
+    return err(c, 409, "club_link_active", "部の参加リンクを使っている間は、承認をオフにできません。先に「招待」で参加リンクを止めてください");
   }
   if (b.autopickEnabled !== undefined) {
     if (typeof b.autopickEnabled !== "boolean") return err(c, 400, "invalid", "自動投稿の設定が正しくありません");

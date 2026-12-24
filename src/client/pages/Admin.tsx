@@ -85,6 +85,18 @@ function Section({ title, children }: { title: string; children: ReactNode }) {
 
 type ClubLinkData = { id: string; code: string; joinUrl: string; createdAt: number; joined: number };
 
+/** 招待なしで参加できる設定のときの案内 */
+function OpenJoinNotice() {
+  const fetchSettings = useCallback(() => api<{ settings: { openJoin: boolean } }>("/admin/settings").then((r) => r.settings), []);
+  const { data } = useLoader(fetchSettings);
+  if (!data?.openJoin) return null;
+  return (
+    <p className="notice" style={{ margin: 0 }}>
+      今は<strong>招待なしで参加できる</strong>設定です。アプリの URL（{location.origin}）を教えるだけで参加できるので、参加リンクは必要ありません。設定は「設定」タブで変えられます。
+    </p>
+  );
+}
+
 /** 部の参加リンク。部の LINE などに貼っておけば、新しい人はリンクを開くだけで参加できる */
 function ClubLink() {
   const fetchLink = useCallback(() => api<{ link: ClubLinkData | null }>("/admin/club-link"), []);
@@ -211,6 +223,7 @@ function Invites() {
 
   return (
     <>
+      <OpenJoinNotice />
       <ClubLink />
       <Section title="一時的な招待（期限付き・部外の人に頼むときなど）">
         <form onSubmit={issue} className="stack">
@@ -427,6 +440,7 @@ function Members({ me }: { me: User }) {
 
 type SettingsData = {
   approvalRequired: boolean;
+  openJoin: boolean;
   autopickEnabled: boolean;
   autopickTimes: string[];
   autopickDays: number[];
@@ -455,6 +469,9 @@ function Settings() {
   async function save(e: FormEvent) {
     e.preventDefault();
     if (!form) return;
+    if (data?.openJoin && !form.openJoin) {
+      if (!confirm("オフにすると、新しく撮影者になる人には参加リンク（「招待」タブ）が必要になります。よろしいですか？")) return;
+    }
     if (data?.approvalRequired && !form.approvalRequired) {
       if (!confirm("承認なしにすると、撮影した写真が確認なしで公式アカウントに出ます。よろしいですか？")) return;
     }
@@ -479,6 +496,15 @@ function Settings() {
           onChange={(v) => set("approvalRequired", v)}
           label="承認してから投稿する"
           help="オンにすると、承認者が確認した写真だけが投稿されます。誤投稿を防ぐため、オンをおすすめします。"
+        />
+      </Section>
+
+      <Section title="撮影者の参加">
+        <Toggle
+          checked={form.openJoin}
+          onChange={(v) => set("openJoin", v)}
+          label="招待なしで参加できる"
+          help="オンにすると、アプリを開いて名前を入れるだけで撮影者になれます。部外に広まった気配があればオフにして、「招待」タブの参加リンクで参加してもらいます。オンの間は「承認してから投稿する」を外せません。"
         />
       </Section>
 

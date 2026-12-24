@@ -10,7 +10,7 @@ export const manifestRoutes = new Hono<AppEnv>();
 
 manifestRoutes.get("/", (c) => {
   const code = (c.req.query("join") ?? "").toUpperCase().replace(/[^A-Z0-9]/g, "");
-  const startUrl = code.length === 10 ? `/join?code=${code}` : "/";
+  const startUrl = code.length === 10 ? `/join?code=${code}` : c.req.query("start") === "join" ? "/join" : "/";
   c.header("content-type", "application/manifest+json; charset=utf-8");
   c.header("cache-control", "no-store");
   return c.body(

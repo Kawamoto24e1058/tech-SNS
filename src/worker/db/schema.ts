@@ -69,7 +69,8 @@ export const devices = sqliteTable("devices", {
   id: text("id").primaryKey(),
   name: text("name").notNull(), // 撮影者が参加時に入力する表示名
   tokenHash: text("token_hash").notNull().unique(),
-  inviteId: text("invite_id").references(() => invites.id),
+  inviteId: text("invite_id").references(() => invites.id), // 招待なしで参加したときは null
+  joinIpHash: text("join_ip_hash"), // 参加の回数制限用（IP の HMAC。IP そのものは保存しない）
   createdAt: integer("created_at").notNull().default(now),
   lastSeenAt: integer("last_seen_at"),
   revokedAt: integer("revoked_at"),
@@ -127,6 +128,8 @@ export const posts = sqliteTable(
 export const settings = sqliteTable("settings", {
   id: integer("id").primaryKey(), // 常に 1
   approvalRequired: integer("approval_required", { mode: "boolean" }).notNull().default(true),
+  /** 招待なしで撮影者として参加できる（オンの間は承認を外せない） */
+  openJoin: integer("open_join", { mode: "boolean" }).notNull().default(true),
   autopickEnabled: integer("autopick_enabled", { mode: "boolean" }).notNull().default(false),
   /** 自動ピックの投稿時刻（日本時間, "HH:MM" の配列を JSON で保存） */
   autopickTimes: text("autopick_times").notNull().default('["12:00","18:00"]'),

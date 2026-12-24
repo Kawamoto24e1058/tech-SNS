@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from "react";
-import { api, ApiError, type Device } from "../lib/api";
+import { api, ApiError, fetchOpenJoin, type Device } from "../lib/api";
 import { isIOS, isStandalone, setDeviceToken } from "../lib/device";
 import { navigate } from "../lib/router";
 import { startUploader } from "../lib/uploadQueue";
@@ -32,7 +32,7 @@ function AddToHomeGuide({ code }: { code: string }) {
     const link = document.querySelector<HTMLLinkElement>('link[rel="manifest"]');
     if (!link) return;
     const original = link.href;
-    link.href = code ? `/api/manifest?join=${encodeURIComponent(code.replace("-", ""))}` : "/api/manifest";
+    link.href = code ? `/api/manifest?join=${encodeURIComponent(code.replace("-", ""))}` : "/api/manifest?start=join";
     return () => { link.href = original; };
   }, [code]);
 
@@ -78,7 +78,7 @@ function AddToHomeGuide({ code }: { code: string }) {
         </li>
         <li>
           ホーム画面にできた <strong>カメラのアイコン</strong> を開く
-          <span className="muted small">（招待コードは入力済みの状態で開きます。名前を入れたら完了）</span>
+          <span className="muted small">（名前を入れたら完了です）</span>
         </li>
       </ol>
       {code && (
@@ -108,6 +108,12 @@ function JoinForm({
 }) {
   const [code, setCode] = useState(initialCode);
   const [name, setName] = useState("");
+  // 招待なしで参加できる設定なら、招待コード欄は出さない（リンクから来た人はコードも一緒に送る）
+  const [openJoin, setOpenJoin] = useState<boolean | null>(null);
+  useEffect(() => {
+    fetchOpenJoin().then(setOpenJoin);
+  }, []);
+  const showCode = openJoin === false;
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
 
@@ -135,31 +141,35 @@ function JoinForm({
       <p className="muted" style={{ marginTop: 0 }}>あと少しです。名前を入れると、すぐ撮影できます。</p>
       {revoked && (
         <p className="notice" role="status">
-          この端末は使えなくなりました。管理者に新しい招待コードをもらってください。
+          この端末は使えなくなりました。心当たりがないときは管理者に確認してください。
         </p>
       )}
       <form onSubmit={submit} className="stack">
+        {showCode && (
         <label>
-          招待コード
-          <input
-            autoCapitalize="characters"
-            autoComplete="off"
-            placeholder="XXXXX-XXXXX"
-            required
-            value={code}
-            onChange={(e) => setCode(formatCode(e.target.value))}
-          />
-        </label>
+            招待コード
+            <input
+              autoCapitalize="characters"
+              autoComplete="off"
+              placeholder="XXXXX-XXXXX"
+              required
+              value={code}
+              onChange={(e) => setCode(formatCode(e.target.value))}
+            />
+          </label>
+        )}
         <label>
           お名前（承認する人に表示されます）
           <input autoComplete="name" maxLength={40} required value={name} onChange={(e) => setName(e.target.value)} />
         </label>
         {error && <p className="error" role="alert">{error}</p>}
-        <button type="submit" disabled={busy || code.replace("-", "").length !== 10 || !name.trim()}>
+        <button type="submit" disabled={busy || openJoin === null || (showCode && code.replace("-", "").length !== 10) || !name.trim()}>
           {busy ? "参加中…" : "参加する"}
         </button>
       </form>
-      <p className="muted small">招待コードは管理者の画面の「招待」で発行されます。ログインやパスワードは不要です。</p>
+      <p className="muted small">
+        {showCode ? "招待コードは管理者の画面の「招待」で発行されます。" : ""}ログインやパスワードは不要です。
+      </p>
     </main>
   );
 }
