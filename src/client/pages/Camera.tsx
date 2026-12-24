@@ -178,7 +178,7 @@ export function Camera({ device, rules: initialRules, onRevoked }: { device: Dev
   async function send(r: EditorResult, post: boolean) {
     if (!shot) return;
     await enqueue(r.image.blob, r.image.thumb, shot.takenAt, post, { format: shot.format, caption: r.caption, hasText: r.hasText });
-    const reviewed = shot.format === "feed" || (r.hasText && !rules?.trusted) || text.approval;
+    const reviewed = !rules?.trusted && (shot.format === "feed" || r.hasText || text.approval);
     setShot(null);
     setFlash(!post ? text.kept : reviewed ? "送りました。承認されたら投稿されます" : "投稿しました");
     setTimeout(() => setFlash(""), 3500);
@@ -215,7 +215,7 @@ export function Camera({ device, rules: initialRules, onRevoked }: { device: Dev
         base={shot.image}
         format={shot.format}
         postLabel={feed ? "投稿を送る" : "ストーリーに投稿"}
-        postSub={feed ? "承認されたら、通常の投稿として出ます" : text.post}
+        postSub={feed ? (rules?.trusted ? "すぐ通常の投稿として出ます" : "承認されたら、通常の投稿として出ます") : text.post}
         keepSub={text.keep}
         canSave={shot.canSave}
         textNeedsReview={!rules?.trusted}
@@ -304,7 +304,7 @@ function Guide({ rules, first, onClose }: { rules: Rules | null; first: boolean;
         </li>
         <li>
           <strong>通常の投稿は、下の「投稿」に切り替え</strong>
-          <span>4:5 の写真になり、キャプションを書けます。ずっと残るので、承認されてから出ます。</span>
+          <span>4:5 の写真になり、キャプションを書けます。{rules?.trusted ? "ずっと残るので、文字やキャプションを見直してから送ってください。" : "ずっと残るので、承認されてから出ます。"}</span>
         </li>
         <li>
           <strong>迷ったら「ストックに保存」</strong>
