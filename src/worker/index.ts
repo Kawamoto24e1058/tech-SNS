@@ -6,6 +6,7 @@ import { createDb } from "./db";
 import type { AppEnv } from "./env";
 import { loadSession } from "./auth/session";
 import { authRoutes } from "./routes/auth";
+import { passkeyRoutes } from "./routes/passkey";
 import { deviceRoutes } from "./routes/devices";
 import { adminRoutes } from "./routes/admin";
 import { photoRoutes } from "./routes/photos";
@@ -37,6 +38,7 @@ app.use("*", async (c, next) => {
 app.use("*", loadSession);
 
 app.get("/health", (c) => c.json({ ok: true }));
+app.route("/auth/passkey", passkeyRoutes);
 app.route("/auth", authRoutes);
 app.route("/devices", deviceRoutes);
 app.route("/admin", adminRoutes);

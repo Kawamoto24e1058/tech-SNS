@@ -8,6 +8,7 @@ import { Join } from "./pages/Join";
 import { Login } from "./pages/Login";
 import { Review } from "./pages/Review";
 import { Admin } from "./pages/Admin";
+import { Account } from "./pages/Account";
 
 type Boot = { user: User | null; device: Device | null; deviceRevoked?: boolean };
 
@@ -72,6 +73,9 @@ export function App() {
     case "/review":
       if (!state.user) return <Redirect to={`/login?next=${encodeURIComponent(path)}`} />;
       return <Review user={state.user} onLogout={logout} />;
+    case "/account":
+      if (!state.user) return <Redirect to={`/login?next=${encodeURIComponent(path)}`} />;
+      return <Account user={state.user} />;
     case "/admin":
       if (!state.user) return <Redirect to={`/login?next=${encodeURIComponent(path + search)}`} />;
       if (state.user.role !== "admin") return <Redirect to="/review" />;

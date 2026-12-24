@@ -96,20 +96,24 @@ adminRoutes.delete("/users/:id", requireRecentAuth, async (c) => {
       .update(schema.sessions)
       .set({ revokedAt: now })
       .where(and(eq(schema.sessions.userId, id), isNull(schema.sessions.revokedAt))),
+    db.delete(schema.passkeys).where(eq(schema.passkeys.userId, id)),
   ]);
   if (disabled.length === 0) return err(c, 404, "not_found", "見つかりません");
   await audit(db, c.var.user!.id, "user.disable", id);
   return c.json({ ok: true });
 });
 
-/** 端末紛失などのとき、その人のログインをすべて切る */
+/** 端末紛失などのとき、その人のログインをすべて切る（Face ID の登録も消し、次はメールのコードでログイン） */
 adminRoutes.post("/users/:id/revoke-sessions", async (c) => {
   const db = c.var.db;
   const id = c.req.param("id");
-  await db
-    .update(schema.sessions)
-    .set({ revokedAt: Date.now() })
-    .where(and(eq(schema.sessions.userId, id), isNull(schema.sessions.revokedAt)));
+  await db.batch([
+    db
+      .update(schema.sessions)
+      .set({ revokedAt: Date.now() })
+      .where(and(eq(schema.sessions.userId, id), isNull(schema.sessions.revokedAt))),
+    db.delete(schema.passkeys).where(eq(schema.passkeys.userId, id)),
+  ]);
   await audit(db, c.var.user!.id, "user.revoke_sessions", id);
   return c.json({ ok: true });
 });

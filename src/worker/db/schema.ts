@@ -163,3 +163,28 @@ export const appState = sqliteTable("app_state", {
   value: text("value").notNull(),
   updatedAt: integer("updated_at").notNull().default(now),
 });
+
+/** Face ID などのパスキー（WebAuthn）。公開鍵だけを保存する */
+export const passkeys = sqliteTable(
+  "passkeys",
+  {
+    id: text("id").primaryKey(), // credential ID（base64url）
+    userId: text("user_id").notNull().references(() => users.id),
+    publicKey: text("public_key").notNull(), // base64url
+    counter: integer("counter").notNull().default(0),
+    transports: text("transports"), // JSON 配列
+    name: text("name").notNull(), // 例: "iPhone"（登録した端末の目安）
+    createdAt: integer("created_at").notNull().default(now),
+    lastUsedAt: integer("last_used_at"),
+  },
+  (t) => [index("passkeys_user_idx").on(t.userId)],
+);
+
+/** WebAuthn のチャレンジ。1 回だけ・5 分で失効 */
+export const webauthnChallenges = sqliteTable("webauthn_challenges", {
+  id: text("id").primaryKey(),
+  kind: text("kind", { enum: ["register", "login"] }).notNull(),
+  userId: text("user_id"), // 登録時のみ
+  challenge: text("challenge").notNull(),
+  expiresAt: integer("expires_at").notNull(),
+});

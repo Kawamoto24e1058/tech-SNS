@@ -63,6 +63,9 @@
 | POST /api/auth/otp/verify | なし | コード照合 → セッション Cookie 発行。5 回失敗でコード無効 |
 | POST /api/auth/logout | なし | セッション失効 |
 | GET /api/auth/me | なし | ログイン中の人（未ログインなら user: null） |
+| POST /api/auth/passkey/login/options, /login/verify | なし | Face ID（パスキー）でログイン。メールアドレス入力なし（端末のパスキーから選ぶ） |
+| POST /api/auth/passkey/register/options, /register/verify | ログイン中（ログインから 24 時間以内） | この端末のパスキーを登録（1 人 10 個まで） |
+| GET /api/auth/passkey, DELETE /api/auth/passkey/:id | ログイン中 | 自分のパスキーの一覧・削除 |
 | POST /api/devices/join | なし | 招待コード + 名前 → 端末の鍵（この応答でのみ返す） |
 | GET /api/devices/me | 端末の鍵 | 端末情報 |
 | GET/POST /api/admin/users, PATCH/DELETE /api/admin/users/:id | 管理者（追加・変更・無効化はログインから 24 時間以内） | 承認者・管理者の管理 |
@@ -80,6 +83,9 @@
 - Cookie は HttpOnly・SameSite=Lax、HTTPS では `__Host-sid`
 - 書き込み系は同一オリジンのみ受け付け（hono/csrf + Origin / Sec-Fetch-Site の確認）
 - 最初の管理者は BOOTSTRAP_ADMIN_EMAIL（管理者が 0 人のときだけ有効）
+- パスキー: 公開鍵のみ保存。本人確認（Face ID 等）必須。チャレンジは D1 に置き 1 回で削除・5 分で失効（ID は `__Host-wa` Cookie）
+- 管理者の「ログアウトさせる」と無効化では、その人のパスキーも削除する（次はメールのコードから）
+- メールのコードは、パスキーを無くしたとき・新しい端末の予備として残す
 
 ## 画面（実装済み・見た目は仮）
 

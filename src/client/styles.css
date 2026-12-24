@@ -71,3 +71,4 @@ fieldset:disabled { opacity: 0.5; }
 .status-published { background: #16a34a; color: #fff; }
 .status-failed { background: #dc2626; color: #fff; }
 .status-needs_review { background: #f59e0b; color: #000; }
+.list-row > button { white-space: nowrap; flex-shrink: 0; }

@@ -132,6 +132,7 @@ export function Review({ user, onLogout }: { user: User; onLogout: () => void })
           {user.role === "admin" && (
             <button type="button" className="link" onClick={() => navigate("/admin")}>管理</button>
           )}
+          <button type="button" className="link" onClick={() => navigate("/account")}>ログイン設定</button>
           <button type="button" className="link" onClick={onLogout}>ログアウト</button>
         </div>
       </div>
