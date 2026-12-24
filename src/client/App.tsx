@@ -10,6 +10,8 @@ import { Review } from "./pages/Review";
 import { Admin } from "./pages/Admin";
 import { Account } from "./pages/Account";
 
+const DEVICE_CACHE = "device-info";
+
 type Boot = { user: User | null; device: Device | null; rules: Rules | null; deviceRevoked?: boolean };
 
 /** 起動時に、ログイン中の人と端末の鍵の状態を確かめる */
@@ -23,14 +25,25 @@ async function boot(): Promise<Boot> {
       try {
         const me = await api<{ device: Device; rules: Rules }>("/devices/me", { device: true });
         rules = me.rules;
+        // 電波がない場所で開いても撮影画面を出せるよう、端末情報を覚えておく
+        localStorage.setItem(DEVICE_CACHE, JSON.stringify(me));
         return me.device;
       } catch (e) {
         // 管理者に無効化された鍵は消す（通信エラーのときは消さない）
         if (e instanceof ApiError && e.status === 401) {
           await clearDeviceToken();
+          localStorage.removeItem(DEVICE_CACHE);
           deviceRevoked = true;
+          return null;
         }
-        return null;
+        // 通信できないときは前回の情報で撮影画面を開く（写真は端末に貯めて、つながったら送る）
+        try {
+          const cached = JSON.parse(localStorage.getItem(DEVICE_CACHE) ?? "null") as { device: Device; rules: Rules } | null;
+          rules = cached?.rules ?? null;
+          return cached?.device ?? null;
+        } catch {
+          return null;
+        }
       }
     })(),
   ]);
@@ -58,6 +71,7 @@ export function App() {
 
   async function deviceRevoked() {
     await clearDeviceToken();
+    localStorage.removeItem(DEVICE_CACHE);
     setDevice(null);
     navigate("/join?revoked=1", true);
   }

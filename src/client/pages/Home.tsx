@@ -39,7 +39,7 @@ function Start() {
       <section className="card stack">
         <h2 className="card-title">写真を撮る人</h2>
         <p className="small" style={{ margin: 0 }}>
-          管理者に<strong>招待 QR</strong> を見せてもらい、iPhone のカメラで読み取ってください。ログインは不要です。
+          部の LINE グループや Discord にある<strong>参加リンク</strong>を開いてください（管理者の QR を読み取っても OK）。ログインは不要です。
         </p>
         <button type="button" className="secondary" onClick={() => navigate("/join")}>
           招待コードを手で入力する

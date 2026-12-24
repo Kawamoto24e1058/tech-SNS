@@ -83,6 +83,88 @@ function Section({ title, children }: { title: string; children: ReactNode }) {
 
 // ---------------- 招待 ----------------
 
+type ClubLinkData = { id: string; code: string; joinUrl: string; createdAt: number; joined: number };
+
+/** 部の参加リンク。部の LINE などに貼っておけば、新しい人はリンクを開くだけで参加できる */
+function ClubLink() {
+  const fetchLink = useCallback(() => api<{ link: ClubLinkData | null }>("/admin/club-link"), []);
+  const { data, error, setError, reload } = useLoader(fetchLink);
+  const link = data?.link;
+  const [qr, setQr] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [copied, setCopied] = useState(false);
+
+  useEffect(() => {
+    if (!link) return setQr("");
+    QRCode.toDataURL(link.joinUrl, { width: 480, margin: 2, errorCorrectionLevel: "M" }).then(setQr);
+  }, [link]);
+
+  async function run(fn: () => Promise<unknown>) {
+    setBusy(true);
+    setError("");
+    try {
+      await fn();
+      await reload();
+    } catch (e) {
+      setError(messageOf(e));
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  const create = () => {
+    if (link && !confirm("参加リンクを作り直しますか？\n今のリンクは使えなくなります（参加済みの端末はそのまま使えます）。")) return;
+    run(() => api("/admin/club-link", { method: "POST", body: {} }));
+  };
+  const stop = () => {
+    if (!confirm("参加リンクを止めますか？\n新しい人は参加できなくなります（参加済みの端末はそのまま使えます）。")) return;
+    run(() => api("/admin/club-link", { method: "DELETE" }));
+  };
+  async function share() {
+    if (!link) return;
+    const text = "テック部ストーリーズの撮影アプリです。リンクを開いて、案内どおりホーム画面に追加してください。";
+    try {
+      if (navigator.share) {
+        await navigator.share({ title: "テック部 ストーリーズ", text, url: link.joinUrl });
+        return;
+      }
+    } catch (e) {
+      if (e instanceof DOMException && e.name === "AbortError") return;
+    }
+    await navigator.clipboard?.writeText(`${text}\n${link.joinUrl}`);
+    setCopied(true);
+    setTimeout(() => setCopied(false), 2000);
+  }
+
+  return (
+    <Section title="部の参加リンク">
+      <p className="small muted" style={{ margin: 0 }}>
+        部の LINE グループや Discord に貼っておくリンクです。新しく入った人は、開いてホーム画面に追加し、名前を入れるだけで撮影できます。期限・人数の制限はありません。
+      </p>
+      {data === null ? null : link ? (
+        <div className="card stack" style={{ alignItems: "center" }}>
+          {qr && <img src={qr} alt="部の参加リンクの QR コード" style={{ width: 200, height: 200 }} />}
+          <p className="small" style={{ margin: 0, wordBreak: "break-all", textAlign: "center" }}>{link.joinUrl}</p>
+          <p className="small muted" style={{ margin: 0 }}>このリンクで参加中: {link.joined} 台</p>
+          <button type="button" onClick={share} disabled={busy} style={{ alignSelf: "stretch" }}>
+            {copied ? "コピーしました" : "リンクを送る（LINE など）"}
+          </button>
+          <div className="row" style={{ justifyContent: "center" }}>
+            <button type="button" className="link" onClick={create} disabled={busy}>作り直す（漏れたとき）</button>
+            <button type="button" className="link danger" onClick={stop} disabled={busy}>止める</button>
+          </div>
+        </div>
+      ) : (
+        <button type="button" onClick={create} disabled={busy}>{busy ? "作成中…" : "参加リンクを作る"}</button>
+      )}
+      <p className="small muted" style={{ margin: 0 }}>
+        リンクを使っている間は、知らない人の写真がそのまま投稿されないよう「承認してから投稿」の設定がオンのままになります。
+      </p>
+      {error && <p className="error" role="alert">{error}</p>}
+    </Section>
+  );
+}
+
 type Invite = { id: string; expiresAt: number; maxUses: number | null; useCount: number; revokedAt: number | null };
 type Issued = { code: string; joinUrl: string; qr: string; expiresAt: number };
 
@@ -129,7 +211,8 @@ function Invites() {
 
   return (
     <>
-      <Section title="撮影者を招待する">
+      <ClubLink />
+      <Section title="一時的な招待（期限付き・部外の人に頼むときなど）">
         <form onSubmit={issue} className="stack">
           <div className="row">
             <label className="grow">

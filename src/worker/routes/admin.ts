@@ -1,5 +1,5 @@
 import { Hono } from "hono";
-import { and, desc, eq, isNull } from "drizzle-orm";
+import { and, count, desc, eq, isNull } from "drizzle-orm";
 import { schema } from "../db";
 import type { AppEnv } from "../env";
 import { requireRecentAuth, requireUser } from "../auth/session";
@@ -9,6 +9,7 @@ import { audit } from "../lib/audit";
 import { inviteHash } from "./devices";
 import { getSettings } from "../lib/settings";
 import { notifyDiscord } from "../lib/discord";
+import { decryptToken, encryptToken } from "../lib/tokenCrypto";
 
 const DAY = 24 * 60 * 60 * 1000;
 const MAX_ACTIVE_USERS = 10; // 承認者は 5 人程度の想定。余裕を持たせた上限
@@ -131,6 +132,7 @@ adminRoutes.get("/invites", async (c) => {
       createdAt: schema.invites.createdAt,
     })
     .from(schema.invites)
+    .where(eq(schema.invites.kind, "temp"))
     .orderBy(desc(schema.invites.createdAt))
     .limit(50)
     .all();
@@ -165,6 +167,76 @@ adminRoutes.post("/invites", async (c) => {
     },
     201,
   );
+});
+
+// ---- 部の参加リンク（期限・人数なし。部の LINE などに貼っておく）----
+
+const CLUB_PURPOSE = "club-invite-v1";
+const FAR_FUTURE = Date.UTC(9999, 0, 1);
+
+async function activeClubLink(db: AppEnv["Variables"]["db"]) {
+  return db
+    .select()
+    .from(schema.invites)
+    .where(and(eq(schema.invites.kind, "club"), isNull(schema.invites.revokedAt)))
+    .orderBy(desc(schema.invites.createdAt))
+    .get();
+}
+
+adminRoutes.get("/club-link", async (c) => {
+  const row = await activeClubLink(c.var.db);
+  if (!row?.codeCiphertext || !row.codeIv) return c.json({ link: null });
+  const code = await decryptToken(c.env.AUTH_SECRET, row.codeCiphertext, row.codeIv, CLUB_PURPOSE);
+  const joined = await c.var.db
+    .select({ n: count() })
+    .from(schema.devices)
+    .where(and(eq(schema.devices.inviteId, row.id), isNull(schema.devices.revokedAt)))
+    .get();
+  return c.json({
+    link: { id: row.id, code, joinUrl: `${c.env.APP_ORIGIN}/join?code=${code}`, createdAt: row.createdAt, joined: joined?.n ?? 0 },
+  });
+});
+
+/** 部の参加リンクを作る（あれば作り直す。古いリンクは使えなくなるが、参加済みの端末はそのまま） */
+adminRoutes.post("/club-link", requireRecentAuth, async (c) => {
+  const db = c.var.db;
+  const settings = await getSettings(db);
+  if (!settings.approvalRequired) {
+    return err(c, 409, "approval_off", "部の参加リンクは「承認してから投稿」の設定のときだけ使えます。先に設定で承認をオンにしてください");
+  }
+  const code = randomInviteCode();
+  const id = crypto.randomUUID();
+  const now = Date.now();
+  const { ciphertext, iv } = await encryptToken(c.env.AUTH_SECRET, code, CLUB_PURPOSE);
+  await db.batch([
+    db
+      .update(schema.invites)
+      .set({ revokedAt: now })
+      .where(and(eq(schema.invites.kind, "club"), isNull(schema.invites.revokedAt))),
+    db.insert(schema.invites).values({
+      id,
+      kind: "club",
+      codeHash: await inviteHash(c.env, code),
+      codeCiphertext: ciphertext,
+      codeIv: iv,
+      createdBy: c.var.user!.id,
+      expiresAt: FAR_FUTURE,
+      maxUses: null,
+    }),
+  ]);
+  await audit(db, c.var.user!.id, "club_link.create", id);
+  return c.json({ ok: true }, 201);
+});
+
+/** 部の参加リンクを止める（参加済みの端末はそのまま） */
+adminRoutes.delete("/club-link", async (c) => {
+  const db = c.var.db;
+  await db
+    .update(schema.invites)
+    .set({ revokedAt: Date.now() })
+    .where(and(eq(schema.invites.kind, "club"), isNull(schema.invites.revokedAt)));
+  await audit(db, c.var.user!.id, "club_link.revoke");
+  return c.json({ ok: true });
 });
 
 adminRoutes.delete("/invites/:id", async (c) => {
@@ -230,6 +302,10 @@ adminRoutes.put("/settings", requireRecentAuth, async (c) => {
 
   if (b.approvalRequired !== undefined) {
     if (typeof b.approvalRequired !== "boolean") return err(c, 400, "invalid", "承認の設定が正しくありません");
+    // 部の参加リンクは部外に漏れる可能性があるため、確認なしで投稿される設定とは組み合わせない
+    if (!b.approvalRequired && (await activeClubLink(c.var.db))) {
+      return err(c, 409, "club_link_active", "部の参加リンクを使っている間は、承認をオフにできません。先に「招待」で参加リンクを止めてください");
+    }
     patch.approvalRequired = b.approvalRequired;
   }
   if (b.autopickEnabled !== undefined) {

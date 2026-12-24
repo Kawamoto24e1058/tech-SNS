@@ -58,6 +58,10 @@ export const invites = sqliteTable("invites", {
   useCount: integer("use_count").notNull().default(0),
   revokedAt: integer("revoked_at"),
   createdAt: integer("created_at").notNull().default(now),
+  // club: 部の参加リンク（期限・人数なし。管理者があとから見られるようコードを暗号化して持つ）/ temp: 期限付きの招待
+  kind: text("kind", { enum: ["club", "temp"] }).notNull().default("temp"),
+  codeCiphertext: text("code_ciphertext"),
+  codeIv: text("code_iv"),
 });
 
 /** 撮影者の端末。端末ごとの鍵（ハッシュ）で識別する */

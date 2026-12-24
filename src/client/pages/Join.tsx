@@ -3,6 +3,7 @@ import { api, ApiError, type Device } from "../lib/api";
 import { isIOS, isStandalone, setDeviceToken } from "../lib/device";
 import { navigate } from "../lib/router";
 import { startUploader } from "../lib/uploadQueue";
+import { canPromptInstall, justInstalled, promptInstall, subscribeInstall } from "../lib/install";
 
 const formatCode = (v: string) => {
   const s = v.toUpperCase().replace(/[^A-Z0-9]/g, "").slice(0, 10);
@@ -66,13 +67,14 @@ function AddToHomeGuide({ code }: { code: string }) {
       </p>
       <ol className="steps big-steps">
         <li>
-          画面下の <strong>共有ボタン</strong>
+          <strong>共有ボタン</strong>
           <span className="share-icon" aria-hidden="true">⬆︎</span>
           を押す
-          <span className="muted small">（四角から上向きの矢印が出たマーク。見えないときは画面を少し下にスクロール）</span>
+          <span className="muted small">（四角から上向きの矢印が出たマーク。見当たらないときは、右下の「…」→「共有」）</span>
         </li>
         <li>
           メニューを下にスクロールして <strong>「ホーム画面に追加」</strong> を押し、右上の <strong>「追加」</strong>
+          <span className="muted small">（「Web アプリとして開く」が出たらオンのまま）</span>
         </li>
         <li>
           ホーム画面にできた <strong>カメラのアイコン</strong> を開く
@@ -129,6 +131,7 @@ function JoinForm({
   return (
     <main className="page">
       <h1>撮影者として参加</h1>
+      <InstallOffer />
       <p className="muted" style={{ marginTop: 0 }}>あと少しです。名前を入れると、すぐ撮影できます。</p>
       {revoked && (
         <p className="notice" role="status">
@@ -158,5 +161,22 @@ function JoinForm({
       </form>
       <p className="muted small">招待コードは管理者の画面の「招待」で発行されます。ログインやパスワードは不要です。</p>
     </main>
+  );
+}
+
+/** Android の Chrome など、ボタンだけでホーム画面に追加できるブラウザ向けの案内 */
+function InstallOffer() {
+  const [, rerender] = useState(0);
+  useEffect(() => subscribeInstall(() => rerender((n) => n + 1)), []);
+  if (isStandalone()) return null;
+  if (justInstalled()) {
+    return <p className="notice">ホーム画面に追加しました。このまま参加しても、ホーム画面のアイコンから開いても使えます。</p>;
+  }
+  if (!canPromptInstall()) return null;
+  return (
+    <div className="card stack" style={{ marginBottom: 16 }}>
+      <p className="small" style={{ margin: 0 }}>ホーム画面に追加すると、アプリのようにすぐ開けます。</p>
+      <button type="button" className="secondary" onClick={() => promptInstall()}>ホーム画面に追加</button>
+    </div>
   );
 }
