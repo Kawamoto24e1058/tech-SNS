@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
 import { api, ApiError, type Device } from "../lib/api";
 import { isIOS, isStandalone, setDeviceToken } from "../lib/device";
 import { navigate } from "../lib/router";
@@ -20,8 +20,21 @@ export function Join({ search, onJoined }: { search: string; onJoined: (d: Devic
   return <JoinForm initialCode={codeFromUrl} onJoined={onJoined} revoked={revoked} />;
 }
 
+/** LINE・Instagram などのアプリ内ブラウザ（ホーム画面に追加できない） */
+const isInAppBrowser = () => /Line\/|Instagram|FBAN|FBAV|Twitter|MicroMessenger/i.test(navigator.userAgent);
+
 function AddToHomeGuide({ code }: { code: string }) {
   const [copied, setCopied] = useState(false);
+
+  // ホーム画面に追加したアプリが、招待コード入りの画面から始まるようにする
+  useEffect(() => {
+    const link = document.querySelector<HTMLLinkElement>('link[rel="manifest"]');
+    if (!link) return;
+    const original = link.href;
+    link.href = code ? `/api/manifest?join=${encodeURIComponent(code.replace("-", ""))}` : "/api/manifest";
+    return () => { link.href = original; };
+  }, [code]);
+
   async function copy() {
     try {
       await navigator.clipboard.writeText(code);
@@ -30,22 +43,54 @@ function AddToHomeGuide({ code }: { code: string }) {
       setCopied(false);
     }
   }
+
+  if (isInAppBrowser()) {
+    return (
+      <main className="page stack">
+        <h1>Safari で開いてください</h1>
+        <p>このアプリは Safari から使います。</p>
+        <ol className="steps">
+          <li>画面の右下か右上にある <strong>「…」や共有マーク</strong> を押す</li>
+          <li><strong>「Safari で開く」</strong>（または「ブラウザで開く」）を選ぶ</li>
+        </ol>
+        <p className="muted small">うまくいかないときは、iPhone の標準カメラで招待 QR を読み取り直してください。</p>
+      </main>
+    );
+  }
+
   return (
-    <main className="page">
+    <main className="page stack">
       <h1>撮影者として参加</h1>
-      <p>参加の前に、このページをホーム画面に追加してください。</p>
-      {code && (
-        <div className="card stack">
-          <p className="small muted">あとで入力する招待コード</p>
-          <p className="code">{code}</p>
-          <button type="button" onClick={copy}>{copied ? "コピーしました" : "コードをコピー"}</button>
-        </div>
-      )}
-      <ol className="steps">
-        <li>画面下の <strong>共有ボタン</strong>（四角から矢印が出たマーク）を押す</li>
-        <li><strong>「ホーム画面に追加」</strong>を選んで「追加」を押す</li>
-        <li>ホーム画面にできたアイコンから開き、招待コードを入力する</li>
+      <p style={{ margin: 0 }}>
+        まず、このアプリを<strong>ホーム画面に追加</strong>します（1 回だけ・30 秒）。
+      </p>
+      <ol className="steps big-steps">
+        <li>
+          画面下の <strong>共有ボタン</strong>
+          <span className="share-icon" aria-hidden="true">⬆︎</span>
+          を押す
+          <span className="muted small">（四角から上向きの矢印が出たマーク。見えないときは画面を少し下にスクロール）</span>
+        </li>
+        <li>
+          メニューを下にスクロールして <strong>「ホーム画面に追加」</strong> を押し、右上の <strong>「追加」</strong>
+        </li>
+        <li>
+          ホーム画面にできた <strong>カメラのアイコン</strong> を開く
+          <span className="muted small">（招待コードは入力済みの状態で開きます。名前を入れたら完了）</span>
+        </li>
       </ol>
+      {code && (
+        <details className="card">
+          <summary className="small">招待コードが入っていなかったとき</summary>
+          <div className="stack" style={{ marginTop: 12 }}>
+            <p className="code">{code}</p>
+            <button type="button" className="secondary" onClick={copy}>{copied ? "コピーしました" : "コードをコピー"}</button>
+          </div>
+        </details>
+      )}
+      <p className="muted small" style={{ margin: 0 }}>
+        ホーム画面から開くと、全画面で使え、撮った写真も消えにくくなります。
+      </p>
     </main>
   );
 }
@@ -84,6 +129,7 @@ function JoinForm({
   return (
     <main className="page">
       <h1>撮影者として参加</h1>
+      <p className="muted" style={{ marginTop: 0 }}>あと少しです。名前を入れると、すぐ撮影できます。</p>
       {revoked && (
         <p className="notice" role="status">
           この端末は使えなくなりました。管理者に新しい招待コードをもらってください。
@@ -102,7 +148,7 @@ function JoinForm({
           />
         </label>
         <label>
-          お名前（表示用）
+          お名前（承認する人に表示されます）
           <input autoComplete="name" maxLength={40} required value={name} onChange={(e) => setName(e.target.value)} />
         </label>
         {error && <p className="error" role="alert">{error}</p>}
@@ -110,7 +156,7 @@ function JoinForm({
           {busy ? "参加中…" : "参加する"}
         </button>
       </form>
-      <p className="muted small">招待コードは管理者からもらってください。ログインやパスワードは不要です。</p>
+      <p className="muted small">招待コードは管理者の画面の「招待」で発行されます。ログインやパスワードは不要です。</p>
     </main>
   );
 }

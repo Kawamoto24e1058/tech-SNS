@@ -31,13 +31,20 @@ button.link { background: none; color: #2563eb; padding: 4px 0; min-height: 0; f
 .code { font-family: ui-monospace, monospace; font-size: 28px; letter-spacing: 0.1em; margin: 0; text-align: center; }
 .steps li { margin-bottom: 8px; }
 .shutter {
-  display: flex; align-items: center; justify-content: center;
-  min-height: 45vh; border-radius: 24px; background: #2563eb; color: #fff;
-  font-size: 24px; font-weight: 700; cursor: pointer;
+  display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 8px;
+  min-height: 48vh; border-radius: 24px; background: #2563eb; color: #fff;
+  font-size: 26px; font-weight: 700; cursor: pointer;
 }
+.shutter:active { transform: scale(0.98); }
+.shutter-icon img { border-radius: 18px; display: block; }
+.shutter-sub { font-size: 14px; font-weight: 500; opacity: 0.85; }
 .shutter.is-busy { opacity: 0.6; }
-.story-preview { width: 100%; max-height: 60vh; object-fit: contain; border-radius: 12px; background: #000; }
+.story-preview { width: 100%; max-height: 48vh; object-fit: contain; border-radius: 12px; background: #000; }
 .link-button { color: #2563eb; text-align: center; font-weight: 500; cursor: pointer; padding: 8px; }
+.pick-button {
+  display: flex; align-items: center; justify-content: center; min-height: 52px;
+  border-radius: 12px; background: #8882; font-size: 17px; cursor: pointer;
+}
 .spread { justify-content: space-between; align-items: center; }
 .grow { flex: 1; }
 .tabs { display: flex; gap: 8px; }
@@ -72,3 +79,23 @@ fieldset:disabled { opacity: 0.5; }
 .status-failed { background: #dc2626; color: #fff; }
 .status-needs_review { background: #f59e0b; color: #000; }
 .list-row > button { white-space: nowrap; flex-shrink: 0; }
+
+/* スタート画面・案内 */
+.hero { display: flex; flex-direction: column; align-items: center; gap: 8px; text-align: center; padding-top: 8px; }
+.hero-icon { border-radius: 16px; }
+.flow { list-style: none; padding: 0; margin: 0; display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; counter-reset: flow; }
+.flow li { counter-increment: flow; background: #8881; border-radius: 12px; padding: 10px 8px; text-align: center; display: flex; flex-direction: column; gap: 2px; }
+.flow li::before { content: counter(flow); display: inline-flex; align-self: center; width: 22px; height: 22px; border-radius: 50%; background: #2563eb; color: #fff; font-size: 13px; align-items: center; justify-content: center; }
+.flow li span { font-size: 12px; opacity: 0.75; line-height: 1.4; }
+.card-title { margin: 0; font-size: 18px; }
+.screen-title { margin: 0; font-size: 22px; }
+.big-steps li { margin-bottom: 14px; }
+.big-steps li span.muted { display: block; }
+.share-icon { display: inline-block; margin: 0 4px; padding: 0 6px; border: 1.5px solid currentColor; border-radius: 6px; font-size: 13px; }
+.two-line { display: flex; flex-direction: column; align-items: center; gap: 2px; }
+.btn-sub { font-size: 13px; font-weight: 500; opacity: 0.85; }
+.guide { list-style: none; padding: 0; margin: 0; display: flex; flex-direction: column; gap: 14px; counter-reset: guide; }
+.guide li { counter-increment: guide; display: grid; grid-template-columns: 32px 1fr; column-gap: 12px; }
+.guide li::before { content: counter(guide); grid-row: span 2; width: 32px; height: 32px; border-radius: 50%; background: #2563eb; color: #fff; display: flex; align-items: center; justify-content: center; font-weight: 700; }
+.guide li span { font-size: 14px; opacity: 0.8; }
+details summary { cursor: pointer; }

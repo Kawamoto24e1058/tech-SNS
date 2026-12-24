@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { api, ApiError, type Device, type User } from "./lib/api";
+import { api, ApiError, type Device, type Rules, type User } from "./lib/api";
 import { clearDeviceToken, getDeviceToken } from "./lib/device";
 import { navigate, Redirect, useLocation } from "./lib/router";
 import { startUploader } from "./lib/uploadQueue";
@@ -10,17 +10,20 @@ import { Review } from "./pages/Review";
 import { Admin } from "./pages/Admin";
 import { Account } from "./pages/Account";
 
-type Boot = { user: User | null; device: Device | null; deviceRevoked?: boolean };
+type Boot = { user: User | null; device: Device | null; rules: Rules | null; deviceRevoked?: boolean };
 
 /** 起動時に、ログイン中の人と端末の鍵の状態を確かめる */
 async function boot(): Promise<Boot> {
   let deviceRevoked = false;
+  let rules: Rules | null = null;
   const [user, device] = await Promise.all([
     api<{ user: User | null }>("/auth/me").then((r) => r.user).catch(() => null),
     (async () => {
       if (!(await getDeviceToken())) return null;
       try {
-        return (await api<{ device: Device }>("/devices/me", { device: true })).device;
+        const me = await api<{ device: Device; rules: Rules }>("/devices/me", { device: true });
+        rules = me.rules;
+        return me.device;
       } catch (e) {
         // 管理者に無効化された鍵は消す（通信エラーのときは消さない）
         if (e instanceof ApiError && e.status === 401) {
@@ -31,7 +34,7 @@ async function boot(): Promise<Boot> {
       }
     })(),
   ]);
-  return { user, device, deviceRevoked };
+  return { user, device, rules, deviceRevoked };
 }
 
 export function App() {
@@ -81,6 +84,6 @@ export function App() {
       if (state.user.role !== "admin") return <Redirect to="/review" />;
       return <Admin user={state.user} />;
     default:
-      return <Home device={state.device} user={state.user} onDeviceRevoked={deviceRevoked} />;
+      return <Home device={state.device} rules={state.rules} user={state.user} onDeviceRevoked={deviceRevoked} />;
   }
 }

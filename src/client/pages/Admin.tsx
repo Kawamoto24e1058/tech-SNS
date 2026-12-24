@@ -157,9 +157,10 @@ function Invites() {
             <img src={issued.qr} alt="招待 QR コード" style={{ width: 240, height: 240 }} />
             <p className="code">{issued.code.slice(0, 5)}-{issued.code.slice(5)}</p>
             <p className="small muted" style={{ margin: 0, textAlign: "center" }}>
-              iPhone のカメラで読み取ってもらいます。{formatDate(issued.expiresAt)} まで有効です。
+              参加する人の iPhone の<strong>標準カメラ</strong>で読み取り、出てきたリンクを開いてもらいます。
+              あとは画面の案内（ホーム画面に追加 → 名前を入力）どおりで参加できます。
               <br />
-              このコードはこの画面でしか表示されません。
+              {formatDate(issued.expiresAt)} まで有効。このコードはこの画面でしか表示されません。
             </p>
             <button type="button" className="secondary" onClick={() => navigator.clipboard?.writeText(issued.joinUrl)}>
               招待リンクをコピー

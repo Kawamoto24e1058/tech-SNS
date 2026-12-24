@@ -1,12 +1,32 @@
 import { useEffect, useRef, useState } from "react";
-import type { Device } from "../lib/api";
+import { api, type Device, type Rules } from "../lib/api";
 import { composeStory, type ComposedImage } from "../lib/image";
 import { enqueue, subscribe, type QueueState } from "../lib/uploadQueue";
 
 // fromCamera: アプリから呼んだカメラで撮った写真。写真アプリに残らないため「端末に保存」を出す
 type Shot = { image: ComposedImage; url: string; takenAt: number; original: File; fromCamera: boolean };
 
-export function Camera({ device, onRevoked }: { device: Device; onRevoked: () => void }) {
+const GUIDE_KEY = "camera-guide-seen";
+
+/** 投稿ルールを、撮る人向けの一文にする */
+function ruleText(rules: Rules | null): { send: string; instant: string; after: string } {
+  const times = rules?.autopickEnabled && rules.autopickTimes.length ? `${rules.autopickTimes.join("・")} ごろ` : "";
+  if (!rules) return { send: "", instant: "", after: "送りました" };
+  if (rules.approvalRequired) {
+    return {
+      send: times ? `承認されたら、${times}に投稿` : "承認されたら、管理者が決めたタイミングで投稿",
+      instant: "承認されたら、すぐに投稿",
+      after: "送りました。承認されると投稿されます",
+    };
+  }
+  return {
+    send: times ? `${times}に投稿` : "管理者が決めたタイミングで投稿",
+    instant: "すぐに投稿",
+    after: "送りました",
+  };
+}
+
+export function Camera({ device, rules: initialRules, onRevoked }: { device: Device; rules: Rules | null; onRevoked: () => void }) {
   const inputRef = useRef<HTMLInputElement>(null);
   const libraryRef = useRef<HTMLInputElement>(null);
   const [saved, setSaved] = useState(false);
@@ -16,6 +36,20 @@ export function Camera({ device, onRevoked }: { device: Device; onRevoked: () =>
   const [queue, setQueue] = useState<QueueState | null>(null);
   const [online, setOnline] = useState(navigator.onLine);
   const [flash, setFlash] = useState("");
+  const [rules, setRules] = useState<Rules | null>(initialRules);
+  const [guide, setGuide] = useState(() => localStorage.getItem(GUIDE_KEY) !== "1");
+
+  // 参加した直後は起動時に読めていないので、ここで投稿ルールを読む
+  useEffect(() => {
+    if (rules) return;
+    api<{ rules: Rules }>("/devices/me", { device: true }).then((r) => setRules(r.rules)).catch(() => {});
+  }, [rules]);
+  const text = ruleText(rules);
+
+  const closeGuide = () => {
+    localStorage.setItem(GUIDE_KEY, "1");
+    setGuide(false);
+  };
 
   useEffect(() => subscribe(setQueue), []);
   useEffect(() => {
@@ -80,32 +114,50 @@ export function Camera({ device, onRevoked }: { device: Device; onRevoked: () =>
     if (!shot) return;
     await enqueue(shot.image.blob, shot.image.thumb, shot.takenAt, instant);
     setShot(null);
-    setFlash(instant ? "送りました（すぐ投稿）" : "送りました");
-    setTimeout(() => setFlash(""), 2500);
+    setFlash(instant ? `${text.after}（すぐ投稿で送りました）` : text.after);
+    setTimeout(() => setFlash(""), 4000);
   }
+
+  if (guide) return <Guide rules={rules} onClose={closeGuide} />;
 
   if (shot) {
     return (
       <main className="page stack">
-        <p className="muted small">ストーリーズではこう見えます</p>
+        <h1 className="screen-title">この写真を送りますか？</h1>
         <img className="story-preview" src={shot.url} alt="撮影した写真のプレビュー" />
-        <button type="button" onClick={() => send(false)}>送る</button>
-        <button type="button" className="secondary" onClick={() => send(true)}>すぐストーリーズに出す</button>
-        {shot.fromCamera && (
-          <button type="button" className="link" onClick={saveOriginal}>
-            {saved ? "端末に保存しました" : "元の写真を端末にも保存"}
-          </button>
-        )}
-        <button type="button" className="link" onClick={() => setShot(null)}>撮り直す</button>
+        <p className="muted small" style={{ margin: 0, textAlign: "center" }}>ストーリーズではこのように表示されます</p>
+        <button type="button" className="two-line" onClick={() => send(false)}>
+          送る
+          {text.send && <span className="btn-sub">{text.send}</span>}
+        </button>
+        <button type="button" className="secondary two-line" onClick={() => send(true)}>
+          すぐ投稿してほしい
+          {text.instant && <span className="btn-sub">{text.instant}</span>}
+        </button>
+        <div className="row spread">
+          <button type="button" className="link" onClick={() => setShot(null)}>撮り直す</button>
+          {shot.fromCamera && (
+            <button type="button" className="link" onClick={saveOriginal}>
+              {saved ? "端末に保存しました" : "元の写真を端末にも保存"}
+            </button>
+          )}
+        </div>
       </main>
     );
   }
 
   return (
     <main className="page stack">
-      <p className="muted small">{device.name} さん</p>
+      <div className="row spread">
+        <span className="muted small">{device.name} さん</span>
+        <button type="button" className="link small" onClick={() => setGuide(true)}>使い方</button>
+      </div>
       <label className={`shutter${busy ? " is-busy" : ""}`}>
-        {busy ? "準備中…" : "撮影する"}
+        <span className="shutter-icon" aria-hidden="true">
+          <img src="/icon-192.png" alt="" width={72} height={72} />
+        </span>
+        <span>{busy ? "準備中…" : "撮影する"}</span>
+        {!busy && <span className="shutter-sub">タップするとカメラが開きます</span>}
         <input
           ref={inputRef}
           type="file"
@@ -116,8 +168,8 @@ export function Camera({ device, onRevoked }: { device: Device; onRevoked: () =>
           onChange={(e) => onFile(e.target.files?.[0], true)}
         />
       </label>
-      <label className="link-button">
-        写真アプリから選ぶ
+      <label className="pick-button">
+        撮った写真から選ぶ
         <input
           ref={libraryRef}
           type="file"
@@ -127,9 +179,41 @@ export function Camera({ device, onRevoked }: { device: Device; onRevoked: () =>
           onChange={(e) => onFile(e.target.files?.[0], false)}
         />
       </label>
+      {text.send && <p className="muted small" style={{ margin: 0, textAlign: "center" }}>送った写真は、{text.send}されます</p>}
       {error && <p className="error" role="alert">{error}</p>}
       {flash && <p className="notice" role="status">{flash}</p>}
       <QueueStatus queue={queue} online={online} />
+    </main>
+  );
+}
+
+/** はじめて開いたとき（と「使い方」）の説明 */
+function Guide({ rules, onClose }: { rules: Rules | null; onClose: () => void }) {
+  const approval = rules?.approvalRequired ?? true;
+  return (
+    <main className="page stack">
+      <h1 className="screen-title">使い方</h1>
+      <ol className="guide">
+        <li>
+          <strong>「撮影する」を押して撮る</strong>
+          <span>カメラが開きます。前に撮った写真を送るときは「撮った写真から選ぶ」。</span>
+        </li>
+        <li>
+          <strong>確認して「送る」</strong>
+          <span>ストーリーズの縦長サイズに自動で整えます。電波がなくても、つながったら自動で送ります。</span>
+        </li>
+        <li>
+          <strong>{approval ? "承認されたら投稿" : "自動で投稿"}</strong>
+          <span>
+            {approval
+              ? "承認する人が確認してから、部の Instagram ストーリーズに投稿されます。"
+              : "部の Instagram ストーリーズに投稿されます。"}
+            急ぎのときは「すぐ投稿してほしい」を選んでください。
+          </span>
+        </li>
+      </ol>
+      <p className="muted small" style={{ margin: 0 }}>写った人が嫌がる写真や、個人情報が写った写真は送らないでください。</p>
+      <button type="button" onClick={onClose}>はじめる</button>
     </main>
   );
 }

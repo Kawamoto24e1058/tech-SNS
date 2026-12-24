@@ -4,6 +4,7 @@ import { schema } from "../db";
 import type { AppEnv } from "../env";
 import { hmacHex, randomToken, sha256Hex } from "../lib/crypto";
 import { err, readJson } from "../lib/http";
+import { getSettings } from "../lib/settings";
 
 export const normalizeInviteCode = (v: unknown) =>
   typeof v === "string" ? v.toUpperCase().replace(/[^A-Z0-9]/g, "") : "";
@@ -72,4 +73,17 @@ deviceRoutes.post("/join", async (c) => {
   return c.json({ device: { id, name }, token }, 201);
 });
 
-deviceRoutes.get("/me", requireDevice, (c) => c.json({ device: c.var.device }));
+/** 端末情報と、撮影画面で案内に使う投稿ルール（承認の有無・自動投稿の時刻） */
+deviceRoutes.get("/me", requireDevice, async (c) => {
+  const s = await getSettings(c.var.db);
+  let times: string[] = [];
+  try {
+    times = JSON.parse(s.autopickTimes);
+  } catch {
+    times = [];
+  }
+  return c.json({
+    device: c.var.device,
+    rules: { approvalRequired: s.approvalRequired, autopickEnabled: s.autopickEnabled, autopickTimes: times },
+  });
+});
